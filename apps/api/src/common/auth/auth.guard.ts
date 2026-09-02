@@ -73,9 +73,11 @@ export class AuthGuard implements CanActivate {
     return true;
   }
 
-  private readHeader(request: FastifyRequest, name: string): string | undefined {
+  private readHeader(
+    request: FastifyRequest,
+    name: string,
+  ): string | undefined {
     const value = request.headers[name];
     return Array.isArray(value) ? value[0] : value;
   }
 }
-

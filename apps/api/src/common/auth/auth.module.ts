@@ -8,4 +8,3 @@ import { AuthGuard } from "./auth.guard.js";
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
 })
 export class AuthModule {}
-

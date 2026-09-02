@@ -161,7 +161,10 @@ export const gameEvents = pgTable(
     actorUserId: uuid("actor_user_id").references(() => profiles.id, {
       onDelete: "set null",
     }),
-    payload: jsonb("payload").$type<Record<string, unknown>>().default({}).notNull(),
+    payload: jsonb("payload")
+      .$type<Record<string, unknown>>()
+      .default({})
+      .notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
@@ -178,10 +181,9 @@ export const displaySessions = pgTable(
   "display_sessions",
   {
     id: uuid("id").defaultRandom().primaryKey(),
-    organizationId: uuid("organization_id").references(
-      () => organizations.id,
-      { onDelete: "cascade" },
-    ),
+    organizationId: uuid("organization_id").references(() => organizations.id, {
+      onDelete: "cascade",
+    }),
     gameId: uuid("game_id").references(() => games.id, {
       onDelete: "cascade",
     }),
@@ -201,4 +203,3 @@ export const displaySessions = pgTable(
 export type ProfileRow = typeof profiles.$inferSelect;
 export type OrganizationRow = typeof organizations.$inferSelect;
 export type GameRow = typeof games.$inferSelect;
-

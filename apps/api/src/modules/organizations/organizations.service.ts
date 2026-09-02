@@ -15,11 +15,7 @@ import { and, eq } from "drizzle-orm";
 import type { AuthenticatedUser } from "../../common/auth/auth.types.js";
 import { DATABASE } from "../../common/database/database.constants.js";
 import type { Database } from "../../common/database/database.module.js";
-import {
-  memberships,
-  organizations,
-  profiles,
-} from "../../db/schema.js";
+import { memberships, organizations, profiles } from "../../db/schema.js";
 
 @Injectable()
 export class OrganizationsService {
@@ -129,4 +125,3 @@ export class OrganizationsService {
     );
   }
 }
-

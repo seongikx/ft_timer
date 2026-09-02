@@ -32,4 +32,3 @@ export class OrganizationsController {
     return this.organizations.create(user, input);
   }
 }
-

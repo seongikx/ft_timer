@@ -39,4 +39,3 @@ export class DatabaseModule implements OnApplicationShutdown {
     await this.pool.end();
   }
 }
-

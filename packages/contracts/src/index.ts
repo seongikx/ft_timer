@@ -90,11 +90,25 @@ export const createGameSchema = z.object({
 });
 export type CreateGameInput = z.infer<typeof createGameSchema>;
 
-export const gameCommandSchema = z.object({
-  type: gameCommandTypeSchema,
-  expectedRevision: z.number().int().nonnegative(),
-  amount: z.number().int().positive().optional(),
-});
+export const gameCommandSchema = z
+  .object({
+    type: gameCommandTypeSchema,
+    expectedRevision: z.number().int().nonnegative(),
+    amount: z
+      .number()
+      .int()
+      .refine((amount) => amount !== 0, "0이 아닌 값을 입력해 주세요.")
+      .optional(),
+  })
+  .superRefine((command, context) => {
+    if (command.type === "ADJUST_CHIPS" && command.amount === undefined) {
+      context.addIssue({
+        code: "custom",
+        message: "칩 조정 금액이 필요합니다.",
+        path: ["amount"],
+      });
+    }
+  });
 export type GameCommandInput = z.infer<typeof gameCommandSchema>;
 
 export interface OrganizationSummary {
@@ -143,4 +157,17 @@ export interface GameSnapshot {
   chipAverage: number;
   serverNow: string;
   structure: BlindStructure;
+}
+
+export interface GameSummary {
+  id: string;
+  organizationId: string;
+  name: string;
+  status: GameStatus;
+  revision: number;
+  currentLevelIndex: number;
+  playersRemaining: number;
+  entries: number;
+  scheduledAt: string | null;
+  updatedAt: string;
 }
