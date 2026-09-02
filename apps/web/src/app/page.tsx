@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ArrowRight, MonitorUp, Radio, UsersRound } from "lucide-react";
 
-import { Button, buttonVariants } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 const summary = [
@@ -21,14 +21,14 @@ export default function Home() {
           <span className="text-sm font-bold tracking-[0.24em]">BLIND</span>
         </Link>
         <nav className="flex items-center gap-2">
-          <Button className="text-white" variant="ghost">
-            로그인
-          </Button>
           <Link
-            className={cn(
-              buttonVariants(),
-              "h-10 rounded-xl px-4 font-bold",
-            )}
+            className={cn(buttonVariants({ variant: "ghost" }), "text-white")}
+            href="/login"
+          >
+            로그인
+          </Link>
+          <Link
+            className={cn(buttonVariants(), "h-10 rounded-xl px-4 font-bold")}
             href="/dashboard"
           >
             펍 시작하기 <ArrowRight />
@@ -44,11 +44,12 @@ export default function Home() {
           </p>
           <h1 className="text-balance text-5xl font-black leading-[1.03] tracking-[-0.055em] sm:text-6xl lg:text-7xl">
             모든 테이블의
-            <br />시간을 하나로.
+            <br />
+            시간을 하나로.
           </h1>
           <p className="mt-6 max-w-xl text-base leading-7 text-white/58 sm:text-lg">
-            블라인드, 브레이크, 엔트리와 칩 애버리지를 한 화면에서
-            운영하고 펍 안의 TV와 태블릿에 즉시 동기화하세요.
+            블라인드, 브레이크, 엔트리와 칩 애버리지를 한 화면에서 운영하고 펍
+            안의 TV와 태블릿에 즉시 동기화하세요.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
             <Link
@@ -97,11 +98,15 @@ export default function Home() {
               <div className="mt-3 grid grid-cols-[1fr_auto_1fr] items-center gap-4 rounded-2xl bg-black/25 px-5 py-4">
                 <div>
                   <p className="text-xs font-semibold text-white/40">SMALL</p>
-                  <p className="mt-1 font-mono text-2xl font-black sm:text-3xl">2K</p>
+                  <p className="mt-1 font-mono text-2xl font-black sm:text-3xl">
+                    2K
+                  </p>
                 </div>
                 <span className="h-12 w-px bg-white/10" />
                 <div>
-                  <p className="text-xs font-semibold text-white/40">BIG · ANTE</p>
+                  <p className="text-xs font-semibold text-white/40">
+                    BIG · ANTE
+                  </p>
                   <p className="mt-1 font-mono text-2xl font-black sm:text-3xl">
                     4K <span className="text-primary">· 4K</span>
                   </p>
