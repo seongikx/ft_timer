@@ -136,6 +136,7 @@ export default function LoginPage() {
                 <Button
                   className="h-11 w-full rounded-xl font-bold"
                   disabled={pending}
+                  type="submit"
                 >
                   {pending && <LoaderCircle className="animate-spin" />}
                   {mode === "login" ? "로그인" : "회원가입"}

@@ -277,6 +277,7 @@ function OrganizationOnboarding() {
             <Button
               className="h-11 w-full font-bold"
               disabled={create.isPending}
+              type="submit"
             >
               {create.isPending ? (
                 <LoaderCircle className="animate-spin" />
@@ -540,7 +541,11 @@ function CreateGameForm({
           value={players}
         />
       </div>
-      <Button className="sm:col-span-2" disabled={create.isPending}>
+      <Button
+        className="sm:col-span-2"
+        disabled={create.isPending}
+        type="submit"
+      >
         {create.isPending && <LoaderCircle className="animate-spin" />}게임
         만들기
       </Button>
