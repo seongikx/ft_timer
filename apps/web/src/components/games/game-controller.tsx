@@ -31,6 +31,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
 import { synchronizeGameSnapshot } from "@/lib/game-clock";
 import { formatChips, formatClock } from "@/lib/game-format";
+import { publishLocalGameEvent } from "@/lib/game-realtime";
 import { cn } from "@/lib/utils";
 
 export function GameController({ gameId }: { gameId: string }) {
@@ -49,8 +50,15 @@ export function GameController({ gameId }: { gameId: string }) {
         method: "POST",
         body: JSON.stringify(input),
       }).then(synchronizeGameSnapshot),
-    onSuccess: (snapshot) => {
+    onSuccess: (snapshot, input) => {
       queryClient.setQueryData(["game", gameId], snapshot);
+      publishLocalGameEvent({
+        gameId,
+        revision: snapshot.revision,
+        type: input.type,
+        serverNow: snapshot.serverNow,
+        snapshot,
+      });
       void queryClient.invalidateQueries({
         queryKey: ["games", snapshot.organizationId],
       });

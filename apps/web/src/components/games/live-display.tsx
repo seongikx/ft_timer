@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { GameRealtimeEvent, GameSnapshot } from "@ft-timer/contracts";
 
 import { displayApiFetch } from "@/lib/api";
 import { synchronizeGameSnapshot } from "@/lib/game-clock";
+import { subscribeLocalGameEvents } from "@/lib/game-realtime";
 import { createSupabaseBrowserClient } from "@/lib/supabase/browser";
 import { GameDisplayView } from "./game-display-view";
 
@@ -32,6 +33,20 @@ export function LiveDisplay({ gameId }: { gameId: string }) {
       void queryClient.invalidateQueries({ queryKey: ["game", gameId] }),
   });
 
+  const applyEvent = useCallback(
+    (event: GameRealtimeEvent) => {
+      if (event.snapshot) {
+        queryClient.setQueryData(
+          ["game", gameId],
+          synchronizeGameSnapshot(event.snapshot),
+        );
+      } else {
+        void queryClient.invalidateQueries({ queryKey: ["game", gameId] });
+      }
+    },
+    [gameId, queryClient],
+  );
+
   useEffect(() => {
     if (!supabase) return;
     const channel = supabase
@@ -39,16 +54,7 @@ export function LiveDisplay({ gameId }: { gameId: string }) {
       .on(
         "broadcast",
         { event: "game_state_changed" },
-        ({ payload }: { payload: GameRealtimeEvent }) => {
-          if (payload.snapshot) {
-            queryClient.setQueryData(
-              ["game", gameId],
-              synchronizeGameSnapshot(payload.snapshot),
-            );
-          } else {
-            void queryClient.invalidateQueries({ queryKey: ["game", gameId] });
-          }
-        },
+        ({ payload }: { payload: GameRealtimeEvent }) => applyEvent(payload),
       )
       .subscribe((status) => {
         if (status === "SUBSCRIBED") {
@@ -58,7 +64,26 @@ export function LiveDisplay({ gameId }: { gameId: string }) {
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [gameId, queryClient, supabase]);
+  }, [applyEvent, gameId, queryClient, supabase]);
+
+  useEffect(
+    () => subscribeLocalGameEvents(gameId, applyEvent),
+    [applyEvent, gameId],
+  );
+
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState === "visible" && navigator.onLine) {
+        void queryClient.invalidateQueries({ queryKey: ["game", gameId] });
+      }
+    };
+    window.addEventListener("online", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.removeEventListener("online", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [gameId, queryClient]);
 
   useEffect(() => {
     const snapshot = game.data;
