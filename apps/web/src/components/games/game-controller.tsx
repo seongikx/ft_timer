@@ -7,21 +7,26 @@ import {
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
-  CircleMinus,
-  CirclePlus,
+  Clock3,
+  Copy,
   LoaderCircle,
   Maximize2,
+  Minus,
   Pause,
   Play,
-  RotateCcw,
-  UsersRound,
+  Plus,
 } from "lucide-react";
 import { toast } from "sonner";
-import type { GameCommandInput, GameSnapshot } from "@ft-timer/contracts";
+import type {
+  GameCommandInput,
+  GameMetric,
+  GameSnapshot,
+} from "@ft-timer/contracts";
 
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
 import { synchronizeGameSnapshot } from "@/lib/game-clock";
@@ -34,8 +39,8 @@ export function GameController({ gameId }: { gameId: string }) {
   const reconciledRevision = useRef<number | null>(null);
   const game = useQuery({
     queryKey: ["game", gameId],
-    queryFn: async () =>
-      synchronizeGameSnapshot(await apiFetch<GameSnapshot>(`/games/${gameId}`)),
+    queryFn: () =>
+      apiFetch<GameSnapshot>(`/games/${gameId}`).then(synchronizeGameSnapshot),
     refetchInterval: 15_000,
   });
   const command = useMutation({
@@ -93,30 +98,39 @@ export function GameController({ gameId }: { gameId: string }) {
 
   if (game.isPending) {
     return (
-      <main className="mx-auto max-w-7xl space-y-6 px-5 py-8 lg:px-8">
+      <main className="mx-auto max-w-[96rem] space-y-6 px-5 py-8 lg:px-8">
         <Skeleton className="h-12 w-80" />
-        <Skeleton className="h-[30rem] w-full" />
+        <Skeleton className="h-[36rem] w-full" />
       </main>
     );
   }
   if (!snapshot || game.isError) {
     return (
-      <main className="mx-auto max-w-7xl px-5 py-10 lg:px-8">
+      <main className="mx-auto max-w-[96rem] px-5 py-10 lg:px-8">
         <p className="font-bold text-destructive">게임을 불러올 수 없습니다.</p>
       </main>
     );
   }
 
   const level = snapshot.structure.levels[snapshot.currentLevelIndex];
+  const nextLevel = snapshot.structure.levels[snapshot.currentLevelIndex + 1];
+  const busy = command.isPending || reconcile.isPending;
   const send = (type: GameCommandInput["type"], amount?: number) =>
     command.mutate({
       type,
       expectedRevision: snapshot.revision,
       ...(amount === undefined ? {} : { amount }),
     });
+  const setMetric = (metric: GameMetric, value: number) =>
+    command.mutate({
+      type: "SET_METRIC",
+      expectedRevision: snapshot.revision,
+      metric,
+      value,
+    });
 
   return (
-    <main className="mx-auto max-w-7xl px-5 py-8 lg:px-8">
+    <main className="mx-auto max-w-[96rem] px-5 py-7 lg:px-8">
       <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div className="flex items-center gap-3">
           <Link
@@ -138,172 +152,302 @@ export function GameController({ gameId }: { gameId: string }) {
             </p>
           </div>
         </div>
-        <Link
-          className={cn(buttonVariants({ variant: "outline" }), "bg-white")}
-          href={`/display/${snapshot.id}`}
-          target="_blank"
-        >
-          <Maximize2 /> TV 화면 열기
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            onClick={() => {
+              void navigator.clipboard.writeText(
+                `${window.location.origin}/display/${snapshot.id}`,
+              );
+              toast.success("Display URL을 복사했습니다.");
+            }}
+            type="button"
+            variant="outline"
+          >
+            <Copy /> Display URL 복사
+          </Button>
+          <Link
+            className={cn(buttonVariants({ variant: "outline" }), "bg-white")}
+            href={`/display/${snapshot.id}`}
+            target="_blank"
+          >
+            <Maximize2 /> Display 열기
+          </Link>
+        </div>
       </div>
 
-      <div className="grid gap-6 xl:grid-cols-[1.35fr_0.65fr]">
-        <section className="overflow-hidden rounded-[2rem] bg-[#0a0e0b] text-white shadow-xl">
-          <div className="flex items-center justify-between border-b border-white/[0.07] px-6 py-4">
-            <p className="text-xs font-black tracking-[0.18em] text-primary">
-              {level?.type === "BREAK"
-                ? "BREAK"
-                : `LEVEL ${snapshot.currentLevelIndex + 1}`}
-            </p>
-            <p className="text-xs text-white/38">서버 시간 기준</p>
-          </div>
-          <div className="px-6 py-10 text-center sm:px-10">
-            <p className="font-mono text-[clamp(5rem,15vw,10rem)] font-black leading-none tracking-[-0.08em] tabular-nums">
-              {formatClock(remainingMs)}
-            </p>
-            <div className="mx-auto mt-7 grid max-w-2xl grid-cols-[1fr_auto_1fr] items-center rounded-2xl bg-white/[0.05] px-5 py-5">
-              <LevelValue
-                label="SMALL"
-                value={formatChips(level?.smallBlind ?? null)}
-              />
-              <span className="h-14 w-px bg-white/10" />
-              <LevelValue
-                accent
-                label="BIG · ANTE"
-                value={`${formatChips(level?.bigBlind ?? null)} · ${formatChips(level?.ante ?? null)}`}
-              />
-            </div>
-          </div>
-          <div className="grid grid-cols-3 border-t border-white/[0.07]">
-            <TimerMetric
-              label="남은 플레이어"
-              value={`${snapshot.playersRemaining}명`}
-            />
-            <TimerMetric
-              label="엔트리 · 리바이"
-              value={`${snapshot.entries} · ${snapshot.rebuys}`}
-            />
-            <TimerMetric
-              label="칩 애버리지"
-              value={formatChips(snapshot.chipAverage)}
-            />
-          </div>
-        </section>
-
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1.05fr)_minmax(34rem,0.95fr)]">
         <div className="space-y-5">
+          <section className="overflow-hidden rounded-[2rem] bg-[#0a0e0b] text-white shadow-xl">
+            <div className="flex items-center justify-between border-b border-white/[0.07] px-6 py-4">
+              <div>
+                <p className="text-xs font-black tracking-[0.18em] text-primary">
+                  {level?.type === "BREAK"
+                    ? "BREAK"
+                    : `LEVEL ${blindLevelNumber(snapshot)}`}
+                </p>
+                <p className="mt-1 text-sm text-white/42">
+                  {level?.type === "BREAK"
+                    ? (level.label ?? "휴식")
+                    : `${formatChips(level?.smallBlind ?? null)} / ${formatChips(level?.bigBlind ?? null)} / ${formatChips(level?.ante ?? null)}`}
+                </p>
+              </div>
+              <p className="text-xs text-white/38">서버 timestamp 기준</p>
+            </div>
+            <div className="px-6 py-9 text-center sm:px-10">
+              <p className="font-mono text-[clamp(5rem,14vw,10rem)] font-black leading-none tracking-[-0.08em] tabular-nums">
+                {formatClock(remainingMs)}
+              </p>
+              <div className="mx-auto mt-7 grid max-w-2xl grid-cols-[1fr_auto_1fr] items-center rounded-2xl bg-white/[0.05] px-5 py-5">
+                <LevelValue
+                  label="SMALL BLIND"
+                  value={formatChips(level?.smallBlind ?? null)}
+                />
+                <span className="h-14 w-px bg-white/10" />
+                <LevelValue
+                  accent
+                  label="BIG BLIND · ANTE"
+                  value={`${formatChips(level?.bigBlind ?? null)} · ${formatChips(level?.ante ?? null)}`}
+                />
+              </div>
+              <p className="mt-4 text-sm text-white/38">
+                다음{" "}
+                {nextLevel?.type === "BREAK"
+                  ? "휴식"
+                  : `${formatChips(nextLevel?.smallBlind ?? null)} / ${formatChips(nextLevel?.bigBlind ?? null)} / ${formatChips(nextLevel?.ante ?? null)}`}
+              </p>
+            </div>
+          </section>
+
           <Card className="border-0 shadow-sm">
             <CardHeader>
-              <CardTitle>타이머 컨트롤</CardTitle>
+              <CardTitle className="flex items-center gap-2">
+                <Clock3 className="size-5" /> 타이머와 레벨
+              </CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">
-              {snapshot.status === "DRAFT" ? (
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 <Button
-                  className="h-14 w-full text-base font-black"
-                  disabled={command.isPending}
-                  onClick={() => send("START")}
+                  disabled={busy || snapshot.status === "DRAFT"}
+                  onClick={() => send("ADJUST_TIME", -60)}
+                  type="button"
+                  variant="outline"
                 >
-                  <Play /> 게임 시작
+                  <Minus /> 1분
                 </Button>
-              ) : snapshot.status === "RUNNING" ? (
                 <Button
-                  className="h-14 w-full text-base font-black"
-                  disabled={command.isPending}
-                  onClick={() => send("PAUSE")}
+                  disabled={busy || snapshot.status === "DRAFT"}
+                  onClick={() => send("ADJUST_TIME", 60)}
+                  type="button"
+                  variant="outline"
                 >
-                  <Pause /> 일시정지
+                  <Plus /> 1분
                 </Button>
-              ) : snapshot.status === "PAUSED" ? (
                 <Button
-                  className="h-14 w-full text-base font-black"
-                  disabled={command.isPending}
-                  onClick={() => send("RESUME")}
-                >
-                  <Play /> 계속 진행
-                </Button>
-              ) : null}
-              <div className="grid grid-cols-2 gap-2">
-                <Button
-                  disabled={
-                    command.isPending || snapshot.currentLevelIndex === 0
-                  }
+                  disabled={busy || snapshot.currentLevelIndex === 0}
                   onClick={() => send("PREVIOUS_LEVEL")}
+                  type="button"
                   variant="outline"
                 >
                   <ChevronLeft /> 이전 레벨
                 </Button>
                 <Button
-                  disabled={command.isPending || snapshot.status === "DRAFT"}
+                  disabled={busy || snapshot.status === "DRAFT"}
                   onClick={() => send("NEXT_LEVEL")}
+                  type="button"
                   variant="outline"
                 >
                   다음 레벨 <ChevronRight />
                 </Button>
               </div>
-              {command.isPending && (
+              {snapshot.status === "DRAFT" ? (
+                <Button
+                  className="h-12 w-full font-black"
+                  disabled={busy}
+                  onClick={() => send("START")}
+                  type="button"
+                >
+                  <Play /> 게임 시작
+                </Button>
+              ) : snapshot.status === "RUNNING" ? (
+                <Button
+                  className="h-12 w-full font-black"
+                  disabled={busy}
+                  onClick={() => send("PAUSE")}
+                  type="button"
+                >
+                  <Pause /> 일시정지
+                </Button>
+              ) : snapshot.status === "PAUSED" ? (
+                <Button
+                  className="h-12 w-full font-black"
+                  disabled={busy}
+                  onClick={() => send("RESUME")}
+                  type="button"
+                >
+                  <Play /> 계속 진행
+                </Button>
+              ) : null}
+              {busy && (
                 <p className="flex items-center justify-center gap-2 text-xs text-muted-foreground">
-                  <LoaderCircle className="size-3 animate-spin" /> 모든 화면에
-                  반영 중
+                  <LoaderCircle className="size-3 animate-spin" /> 상태 저장 중
                 </p>
               )}
             </CardContent>
           </Card>
-
-          <Card className="border-0 shadow-sm">
-            <CardHeader>
-              <CardTitle>플레이어와 칩</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <div className="grid grid-cols-2 gap-2">
-                <Button
-                  disabled={command.isPending}
-                  onClick={() => send("PLAYER_ELIMINATED")}
-                  variant="outline"
-                >
-                  <CircleMinus /> 탈락
-                </Button>
-                <Button
-                  disabled={command.isPending}
-                  onClick={() => send("PLAYER_REINSTATED")}
-                  variant="outline"
-                >
-                  <RotateCcw /> 복귀
-                </Button>
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                <QuickAction
-                  disabled={command.isPending}
-                  label="엔트리"
-                  onClick={() => send("ADD_ENTRY")}
-                  value={snapshot.entries}
-                />
-                <QuickAction
-                  disabled={command.isPending}
-                  label="리바이"
-                  onClick={() => send("ADD_REBUY")}
-                  value={snapshot.rebuys}
-                />
-                <QuickAction
-                  disabled={command.isPending}
-                  label="애드온"
-                  onClick={() => send("ADD_ADDON")}
-                  value={snapshot.addons}
-                />
-              </div>
-              <div className="rounded-xl bg-secondary/50 p-4">
-                <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-2 text-sm font-semibold">
-                    <UsersRound className="size-4" /> 전체 칩
-                  </span>
-                  <strong className="font-mono">
-                    {snapshot.totalChips.toLocaleString("ko-KR")}
-                  </strong>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
         </div>
+
+        <Card className="border-0 shadow-sm">
+          <CardHeader>
+            <CardTitle>게임 운영 수치</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <MetricControl
+                disabled={busy}
+                label="예약칩 밸류"
+                onCommit={(value) => setMetric("reservationChipValue", value)}
+                step={1_000}
+                value={snapshot.reservationChipValue}
+              />
+              <MetricControl
+                disabled={busy}
+                label="예약칩 횟수"
+                onCommit={(value) => setMetric("reservationChipCount", value)}
+                value={snapshot.reservationChipCount}
+              />
+              <MetricControl
+                disabled={busy}
+                label="리바이 밸류"
+                onCommit={(value) => setMetric("rebuyChipValue", value)}
+                step={1_000}
+                value={snapshot.rebuyChipValue}
+              />
+              <MetricControl
+                disabled={busy}
+                label="리바이 횟수"
+                onCommit={(value) => setMetric("rebuys", value)}
+                value={snapshot.rebuys}
+              />
+              <MetricControl
+                disabled={busy}
+                label="참가칩 밸류"
+                onCommit={(value) => setMetric("entryChipValue", value)}
+                step={1_000}
+                value={snapshot.entryChipValue}
+              />
+              <MetricControl
+                disabled={busy}
+                label="총 인원"
+                onCommit={(value) => setMetric("totalPlayers", value)}
+                value={snapshot.totalPlayers}
+              />
+              <MetricControl
+                disabled={busy}
+                label="현재 남은 인원"
+                onCommit={(value) => setMetric("playersRemaining", value)}
+                value={snapshot.playersRemaining}
+              />
+              <MetricControl
+                disabled={busy}
+                label="엔트리"
+                onCommit={(value) => setMetric("entries", value)}
+                value={snapshot.entries}
+              />
+              <MetricControl
+                disabled={busy}
+                label="애드온"
+                onCommit={(value) => setMetric("addons", value)}
+                value={snapshot.addons}
+              />
+              <MetricControl
+                disabled={busy}
+                label="전체 칩"
+                onCommit={(value) => setMetric("totalChips", value)}
+                step={1_000}
+                value={snapshot.totalChips}
+              />
+            </div>
+            <div className="mt-4 flex items-center justify-between rounded-2xl bg-[#0a0e0b] px-5 py-4 text-white">
+              <span className="text-sm font-bold text-white/50">
+                칩 애버리지
+              </span>
+              <strong className="font-mono text-2xl font-black text-primary">
+                {formatChips(snapshot.chipAverage)}
+              </strong>
+            </div>
+          </CardContent>
+        </Card>
       </div>
     </main>
+  );
+}
+
+function MetricControl({
+  label,
+  value,
+  step = 1,
+  disabled,
+  onCommit,
+}: {
+  label: string;
+  value: number;
+  step?: number;
+  disabled: boolean;
+  onCommit: (value: number) => void;
+}) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => setDraft(String(value)), [value]);
+  const commit = (next: number) => {
+    const normalized = Math.max(0, Math.round(next));
+    setDraft(String(normalized));
+    if (normalized !== value) onCommit(normalized);
+  };
+
+  return (
+    <div className="rounded-2xl border bg-secondary/20 p-3">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <span className="text-xs font-bold text-muted-foreground">{label}</span>
+        <span className="font-mono text-xs font-bold">
+          {value.toLocaleString("ko-KR")}
+        </span>
+      </div>
+      <div className="grid grid-cols-[2rem_1fr_2rem] gap-1">
+        <Button
+          aria-label={`${label} 감소`}
+          disabled={disabled || value === 0}
+          onClick={() => commit(value - step)}
+          size="icon"
+          type="button"
+          variant="outline"
+        >
+          <Minus />
+        </Button>
+        <Input
+          aria-label={label}
+          className="text-center font-mono font-bold"
+          disabled={disabled}
+          min={0}
+          onBlur={() => commit(Number(draft) || 0)}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") event.currentTarget.blur();
+          }}
+          step={step}
+          type="number"
+          value={draft}
+        />
+        <Button
+          aria-label={`${label} 증가`}
+          disabled={disabled}
+          onClick={() => commit(value + step)}
+          size="icon"
+          type="button"
+          variant="outline"
+        >
+          <Plus />
+        </Button>
+      </div>
+    </div>
   );
 }
 
@@ -316,6 +460,13 @@ function statusText(status: GameSnapshot["status"]) {
     CANCELED: "취소",
   }[status];
 }
+
+function blindLevelNumber(snapshot: GameSnapshot): number {
+  return snapshot.structure.levels
+    .slice(0, snapshot.currentLevelIndex + 1)
+    .filter((level) => level.type === "BLIND").length;
+}
+
 function LevelValue({
   label,
   value,
@@ -334,39 +485,5 @@ function LevelValue({
         {value}
       </p>
     </div>
-  );
-}
-function TimerMetric({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="border-r border-white/[0.07] px-4 py-4 last:border-r-0">
-      <p className="text-[11px] font-semibold text-white/35">{label}</p>
-      <p className="mt-1 font-mono text-lg font-black">{value}</p>
-    </div>
-  );
-}
-function QuickAction({
-  label,
-  value,
-  disabled,
-  onClick,
-}: {
-  label: string;
-  value: number;
-  disabled: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      className="rounded-xl border bg-white p-3 text-left transition hover:border-primary disabled:opacity-50"
-      disabled={disabled}
-      onClick={onClick}
-      type="button"
-    >
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <p className="mt-1 flex items-center justify-between font-mono text-lg font-black">
-        {value}
-        <CirclePlus className="size-4 text-primary-foreground" />
-      </p>
-    </button>
   );
 }

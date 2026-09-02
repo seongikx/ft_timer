@@ -198,11 +198,13 @@ export class GamesService {
     userId: string | null,
     transition: GameTransition,
   ): Promise<void> {
+    const { totalPlayers, ...persistedState } = transition.state;
     await this.db.transaction(async (transaction) => {
       const [updated] = await transaction
         .update(games)
         .set({
-          ...transition.state,
+          ...persistedState,
+          initialPlayers: totalPlayers,
           revision: game.revision + 1,
           updatedAt: new Date(),
         })
