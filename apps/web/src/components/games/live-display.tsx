@@ -87,7 +87,7 @@ export function LiveDisplay({ gameId }: { gameId: string }) {
         <div>
           <p className="text-xl font-black">게임 화면에 연결하지 못했습니다.</p>
           <p className="mt-2 text-sm text-white/45">
-            로그인 또는 디스플레이 페어링을 확인해 주세요.
+            게임 URL이 올바르고 API 서버가 실행 중인지 확인해 주세요.
           </p>
         </div>
       </main>
