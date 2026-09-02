@@ -1,10 +1,6 @@
 import { z } from "zod";
 
-export const organizationRoleSchema = z.enum([
-  "OWNER",
-  "MANAGER",
-  "DEALER",
-]);
+export const organizationRoleSchema = z.enum(["OWNER", "MANAGER", "DEALER"]);
 export type OrganizationRole = z.infer<typeof organizationRoleSchema>;
 
 export const gameStatusSchema = z.enum([
@@ -31,23 +27,44 @@ export const gameCommandTypeSchema = z.enum([
   "PLAYER_ELIMINATED",
   "PLAYER_REINSTATED",
   "ADJUST_CHIPS",
+  "ADJUST_TIME",
+  "SET_METRIC",
   "FINISH",
 ]);
 export type GameCommandType = z.infer<typeof gameCommandTypeSchema>;
 
+export const gameMetricSchema = z.enum([
+  "reservationChipValue",
+  "reservationChipCount",
+  "rebuyChipValue",
+  "rebuys",
+  "entryChipValue",
+  "totalPlayers",
+  "playersRemaining",
+  "entries",
+  "addons",
+  "totalChips",
+]);
+export type GameMetric = z.infer<typeof gameMetricSchema>;
+
 export const createOrganizationSchema = z.object({
-  name: z.string().trim().min(2, "펍 이름을 두 글자 이상 입력해 주세요.").max(80),
+  name: z
+    .string()
+    .trim()
+    .min(2, "펍 이름을 두 글자 이상 입력해 주세요.")
+    .max(80),
   slug: z
     .string()
     .trim()
     .min(2)
     .max(40)
-    .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "영문 소문자, 숫자, 하이픈만 사용할 수 있습니다."),
+    .regex(
+      /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
+      "영문 소문자, 숫자, 하이픈만 사용할 수 있습니다.",
+    ),
   timezone: z.string().default("Asia/Seoul"),
 });
-export type CreateOrganizationInput = z.infer<
-  typeof createOrganizationSchema
->;
+export type CreateOrganizationInput = z.infer<typeof createOrganizationSchema>;
 
 export const blindLevelInputSchema = z
   .object({
@@ -61,7 +78,9 @@ export const blindLevelInputSchema = z
   .superRefine((level, context) => {
     if (
       level.type === "BLIND" &&
-      (!level.smallBlind || !level.bigBlind || level.bigBlind < level.smallBlind)
+      (!level.smallBlind ||
+        !level.bigBlind ||
+        level.bigBlind < level.smallBlind)
     ) {
       context.addIssue({
         code: "custom",
@@ -99,13 +118,28 @@ export const gameCommandSchema = z
       .int()
       .refine((amount) => amount !== 0, "0이 아닌 값을 입력해 주세요.")
       .optional(),
+    metric: gameMetricSchema.optional(),
+    value: z.number().int().nonnegative().optional(),
   })
   .superRefine((command, context) => {
-    if (command.type === "ADJUST_CHIPS" && command.amount === undefined) {
+    if (
+      (command.type === "ADJUST_CHIPS" || command.type === "ADJUST_TIME") &&
+      command.amount === undefined
+    ) {
       context.addIssue({
         code: "custom",
-        message: "칩 조정 금액이 필요합니다.",
+        message: "조정 값이 필요합니다.",
         path: ["amount"],
+      });
+    }
+    if (
+      command.type === "SET_METRIC" &&
+      (command.metric === undefined || command.value === undefined)
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "변경할 운영 수치와 값이 필요합니다.",
+        path: ["metric"],
       });
     }
   });
@@ -148,8 +182,12 @@ export interface GameSnapshot {
   phaseStartedAt: string | null;
   phaseEndsAt: string | null;
   pausedRemainingMs: number | null;
-  initialPlayers: number;
+  totalPlayers: number;
   playersRemaining: number;
+  reservationChipValue: number;
+  reservationChipCount: number;
+  rebuyChipValue: number;
+  entryChipValue: number;
   entries: number;
   rebuys: number;
   addons: number;
@@ -157,6 +195,14 @@ export interface GameSnapshot {
   chipAverage: number;
   serverNow: string;
   structure: BlindStructure;
+}
+
+export interface GameRealtimeEvent {
+  gameId: string;
+  revision: number;
+  type: string;
+  serverNow: string;
+  snapshot?: GameSnapshot;
 }
 
 export interface GameSummary {

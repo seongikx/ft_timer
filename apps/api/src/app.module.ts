@@ -5,6 +5,7 @@ import { z } from "zod";
 import { AuthModule } from "./common/auth/auth.module.js";
 import { DatabaseModule } from "./common/database/database.module.js";
 import { BlindStructuresModule } from "./modules/blind-structures/blind-structures.module.js";
+import { DisplaysModule } from "./modules/displays/displays.module.js";
 import { GamesModule } from "./modules/games/games.module.js";
 import { HealthModule } from "./modules/health/health.module.js";
 import { OrganizationsModule } from "./modules/organizations/organizations.module.js";
@@ -51,6 +52,7 @@ const environmentSchema = z
     OrganizationsModule,
     BlindStructuresModule,
     GamesModule,
+    DisplaysModule,
   ],
 })
 export class AppModule {}

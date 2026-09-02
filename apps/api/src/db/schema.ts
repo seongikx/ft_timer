@@ -5,7 +5,6 @@ import {
   jsonb,
   pgEnum,
   pgTable,
-  text,
   timestamp,
   uniqueIndex,
   uuid,
@@ -37,13 +36,6 @@ export const gameStatusEnum = pgEnum("game_status", [
   "FINISHED",
   "CANCELED",
 ]);
-export const displayStatusEnum = pgEnum("display_status", [
-  "PENDING",
-  "PAIRED",
-  "REVOKED",
-  "EXPIRED",
-]);
-
 export const profiles = pgTable("profiles", {
   id: uuid("id").primaryKey(),
   email: varchar("email", { length: 320 }).notNull(),
@@ -137,6 +129,10 @@ export const games = pgTable("games", {
   scheduledAt: timestamp("scheduled_at", { withTimezone: true }),
   initialPlayers: integer("initial_players").notNull(),
   playersRemaining: integer("players_remaining").notNull(),
+  reservationChipValue: integer("reservation_chip_value").default(0).notNull(),
+  reservationChipCount: integer("reservation_chip_count").default(0).notNull(),
+  rebuyChipValue: integer("rebuy_chip_value").default(0).notNull(),
+  entryChipValue: integer("entry_chip_value").default(0).notNull(),
   entries: integer("entries").notNull(),
   rebuys: integer("rebuys").default(0).notNull(),
   addons: integer("addons").default(0).notNull(),
@@ -174,29 +170,6 @@ export const gameEvents = pgTable(
       table.gameId,
       table.sequence,
     ),
-  ],
-);
-
-export const displaySessions = pgTable(
-  "display_sessions",
-  {
-    id: uuid("id").defaultRandom().primaryKey(),
-    organizationId: uuid("organization_id").references(() => organizations.id, {
-      onDelete: "cascade",
-    }),
-    gameId: uuid("game_id").references(() => games.id, {
-      onDelete: "cascade",
-    }),
-    pairingCode: varchar("pairing_code", { length: 6 }).notNull(),
-    tokenHash: text("token_hash"),
-    status: displayStatusEnum("status").default("PENDING").notNull(),
-    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-    pairedAt: timestamp("paired_at", { withTimezone: true }),
-    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
-    ...timestamps,
-  },
-  (table) => [
-    uniqueIndex("display_sessions_pairing_code_unique").on(table.pairingCode),
   ],
 );
 

@@ -44,3 +44,25 @@ export async function apiFetch<T>(
   }
   return response.json() as Promise<T>;
 }
+
+export async function displayApiFetch<T>(
+  path: string,
+  options: RequestInit = {},
+): Promise<T> {
+  const headers = new Headers(options.headers);
+  if (options.body) headers.set("content-type", "application/json");
+  const response = await fetch(`${API_URL}/v1${path}`, {
+    ...options,
+    headers,
+  });
+  if (!response.ok) {
+    const error = (await response.json().catch(() => null)) as {
+      message?: string;
+    } | null;
+    throw new ApiError(
+      error?.message ?? "디스플레이 연결이 만료되었습니다.",
+      response.status,
+    );
+  }
+  return response.json() as Promise<T>;
+}

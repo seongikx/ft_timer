@@ -47,8 +47,12 @@ const draftState = (): GameEngineState => ({
   phaseStartedAt: null,
   phaseEndsAt: null,
   pausedRemainingMs: null,
-  initialPlayers: 20,
+  totalPlayers: 20,
   playersRemaining: 20,
+  reservationChipValue: 10_000,
+  reservationChipCount: 0,
+  rebuyChipValue: 30_000,
+  entryChipValue: 20_000,
   entries: 20,
   rebuys: 0,
   addons: 0,
@@ -94,7 +98,6 @@ describe("game engine", () => {
     const withRebuy = applyGameCommand(withEntry, levels, 20_000, {
       type: "ADD_REBUY",
       expectedRevision: 1,
-      amount: 30_000,
     }).state;
 
     expect(withRebuy).toMatchObject({
@@ -103,6 +106,36 @@ describe("game engine", () => {
       playersRemaining: 22,
       totalChips: 450_000,
     });
+  });
+
+  it("adjusts the timer and explicit operating metrics", () => {
+    const now = new Date("2026-09-02T10:00:00.000Z");
+    const running: GameEngineState = {
+      ...draftState(),
+      status: "RUNNING",
+      phaseStartedAt: now,
+      phaseEndsAt: new Date("2026-09-02T10:10:00.000Z"),
+    };
+    const adjusted = applyGameCommand(
+      running,
+      levels,
+      20_000,
+      { type: "ADJUST_TIME", expectedRevision: 1, amount: 60 },
+      now,
+    );
+    expect(adjusted.state.phaseEndsAt?.toISOString()).toBe(
+      "2026-09-02T10:11:00.000Z",
+    );
+    expect(adjusted.eventType).toBe("TIMER_ADJUSTED");
+
+    const metric = applyGameCommand(adjusted.state, levels, 20_000, {
+      type: "SET_METRIC",
+      expectedRevision: 2,
+      metric: "reservationChipCount",
+      value: 4,
+    });
+    expect(metric.state.reservationChipCount).toBe(4);
+    expect(metric.eventType).toBe("GAME_METRIC_UPDATED");
   });
 
   it("catches up across more than one expired phase", () => {

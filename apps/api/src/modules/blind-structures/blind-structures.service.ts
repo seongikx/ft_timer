@@ -36,6 +36,15 @@ export class BlindStructuresService {
   }
 
   async getById(id: string, userId: string): Promise<BlindStructure> {
+    const structure = await this.getForGame(id);
+    await this.organizations.requireMembership(
+      structure.organizationId,
+      userId,
+    );
+    return structure;
+  }
+
+  async getForGame(id: string): Promise<BlindStructure> {
     const [structure] = await this.db
       .select()
       .from(blindStructures)
@@ -45,11 +54,6 @@ export class BlindStructuresService {
     if (!structure) {
       throw new NotFoundException("블라인드 구조를 찾을 수 없습니다.");
     }
-    await this.organizations.requireMembership(
-      structure.organizationId,
-      userId,
-    );
-
     const levels = await this.db
       .select()
       .from(blindLevels)

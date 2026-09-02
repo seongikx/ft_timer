@@ -1,24 +1,28 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { GameSnapshot } from "@ft-timer/contracts";
+import type { GameRealtimeEvent, GameSnapshot } from "@ft-timer/contracts";
 
-import { apiFetch } from "@/lib/api";
+import { displayApiFetch } from "@/lib/api";
 import { synchronizeGameSnapshot } from "@/lib/game-clock";
+import { createSupabaseBrowserClient } from "@/lib/supabase/browser";
 import { GameDisplayView } from "./game-display-view";
 
 export function LiveDisplay({ gameId }: { gameId: string }) {
   const queryClient = useQueryClient();
+  const [supabase] = useState(() => createSupabaseBrowserClient());
   const game = useQuery({
     queryKey: ["game", gameId],
-    queryFn: async () =>
-      synchronizeGameSnapshot(await apiFetch<GameSnapshot>(`/games/${gameId}`)),
+    queryFn: () =>
+      displayApiFetch<GameSnapshot>(`/display-games/${gameId}`).then(
+        synchronizeGameSnapshot,
+      ),
     refetchInterval: 30_000,
   });
   const reconcile = useMutation({
     mutationFn: (expectedRevision: number) =>
-      apiFetch<GameSnapshot>(`/games/${gameId}/reconcile`, {
+      displayApiFetch<GameSnapshot>(`/display-games/${gameId}/reconcile`, {
         method: "POST",
         body: JSON.stringify({ expectedRevision }),
       }).then(synchronizeGameSnapshot),
@@ -27,6 +31,34 @@ export function LiveDisplay({ gameId }: { gameId: string }) {
     onError: () =>
       void queryClient.invalidateQueries({ queryKey: ["game", gameId] }),
   });
+
+  useEffect(() => {
+    if (!supabase) return;
+    const channel = supabase
+      .channel(`game:${gameId}`)
+      .on(
+        "broadcast",
+        { event: "game_state_changed" },
+        ({ payload }: { payload: GameRealtimeEvent }) => {
+          if (payload.snapshot) {
+            queryClient.setQueryData(
+              ["game", gameId],
+              synchronizeGameSnapshot(payload.snapshot),
+            );
+          } else {
+            void queryClient.invalidateQueries({ queryKey: ["game", gameId] });
+          }
+        },
+      )
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") {
+          void queryClient.invalidateQueries({ queryKey: ["game", gameId] });
+        }
+      });
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [gameId, queryClient, supabase]);
 
   useEffect(() => {
     const snapshot = game.data;

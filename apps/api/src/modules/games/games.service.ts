@@ -17,6 +17,7 @@ import type { Database } from "../../common/database/database.module.js";
 import { gameEvents, games, type GameRow } from "../../db/schema.js";
 import { BlindStructuresService } from "../blind-structures/blind-structures.service.js";
 import { OrganizationsService } from "../organizations/organizations.service.js";
+import { RealtimeService } from "../realtime/realtime.service.js";
 import {
   applyGameCommand,
   type GameEngineState,
@@ -30,6 +31,7 @@ export class GamesService {
     @Inject(DATABASE) private readonly db: Database,
     private readonly organizations: OrganizationsService,
     private readonly structures: BlindStructuresService,
+    private readonly realtime: RealtimeService,
   ) {}
 
   async list(organizationId: string, userId: string): Promise<GameSummary[]> {
@@ -74,6 +76,8 @@ export class GamesService {
         scheduledAt: input.scheduledAt ? new Date(input.scheduledAt) : null,
         initialPlayers: input.initialPlayers,
         playersRemaining: input.initialPlayers,
+        entryChipValue: structure.startingStack,
+        rebuyChipValue: structure.startingStack,
         entries: input.initialPlayers,
         totalChips: input.initialPlayers * structure.startingStack,
       })
@@ -93,7 +97,11 @@ export class GamesService {
   async getById(id: string, userId: string): Promise<GameSnapshot> {
     const game = await this.loadGame(id);
     await this.organizations.requireMembership(game.organizationId, userId);
-    return this.toSnapshot(game, userId);
+    return this.toSnapshot(game);
+  }
+
+  async getDisplaySnapshot(id: string): Promise<GameSnapshot> {
+    return this.toSnapshot(await this.loadGame(id));
   }
 
   async command(
@@ -115,10 +123,7 @@ export class GamesService {
       });
     }
 
-    const structure = await this.structures.getById(
-      game.blindStructureId,
-      userId,
-    );
+    const structure = await this.structures.getForGame(game.blindStructureId);
     const transition = applyGameCommand(
       this.toEngineState(game),
       structure.levels,
@@ -126,7 +131,9 @@ export class GamesService {
       command,
     );
     await this.persistTransition(game, userId, transition);
-    return this.getById(id, userId);
+    const snapshot = await this.getById(id, userId);
+    await this.realtime.broadcastGame(snapshot, transition.eventType);
+    return snapshot;
   }
 
   async reconcile(
@@ -144,10 +151,7 @@ export class GamesService {
       });
     }
 
-    const structure = await this.structures.getById(
-      game.blindStructureId,
-      userId,
-    );
+    const structure = await this.structures.getForGame(game.blindStructureId);
     const transition = reconcileExpiredGame(
       this.toEngineState(game),
       structure.levels,
@@ -155,12 +159,43 @@ export class GamesService {
     if (transition) {
       await this.persistTransition(game, userId, transition);
     }
-    return this.getById(id, userId);
+    const snapshot = await this.getById(id, userId);
+    if (transition) {
+      await this.realtime.broadcastGame(snapshot, transition.eventType);
+    }
+    return snapshot;
+  }
+
+  async reconcileForDisplay(
+    id: string,
+    expectedRevision: number,
+  ): Promise<GameSnapshot> {
+    const game = await this.loadGame(id);
+    if (game.revision !== expectedRevision) {
+      throw new ConflictException({
+        code: "STALE_GAME_REVISION",
+        message: "이미 최신 게임 상태가 있습니다.",
+        currentRevision: game.revision,
+      });
+    }
+    const structure = await this.structures.getForGame(game.blindStructureId);
+    const transition = reconcileExpiredGame(
+      this.toEngineState(game),
+      structure.levels,
+    );
+    if (transition) {
+      await this.persistTransition(game, null, transition);
+    }
+    const snapshot = await this.getDisplaySnapshot(id);
+    if (transition) {
+      await this.realtime.broadcastGame(snapshot, transition.eventType);
+    }
+    return snapshot;
   }
 
   private async persistTransition(
     game: GameRow,
-    userId: string,
+    userId: string | null,
     transition: GameTransition,
   ): Promise<void> {
     await this.db.transaction(async (transaction) => {
@@ -201,14 +236,8 @@ export class GamesService {
     return game;
   }
 
-  private async toSnapshot(
-    game: GameRow,
-    userId: string,
-  ): Promise<GameSnapshot> {
-    const structure = await this.structures.getById(
-      game.blindStructureId,
-      userId,
-    );
+  private async toSnapshot(game: GameRow): Promise<GameSnapshot> {
+    const structure = await this.structures.getForGame(game.blindStructureId);
     return {
       id: game.id,
       organizationId: game.organizationId,
@@ -219,13 +248,20 @@ export class GamesService {
       phaseStartedAt: game.phaseStartedAt?.toISOString() ?? null,
       phaseEndsAt: game.phaseEndsAt?.toISOString() ?? null,
       pausedRemainingMs: game.pausedRemainingMs,
-      initialPlayers: game.initialPlayers,
+      totalPlayers: game.initialPlayers,
       playersRemaining: game.playersRemaining,
+      reservationChipValue: game.reservationChipValue,
+      reservationChipCount: game.reservationChipCount,
+      rebuyChipValue: game.rebuyChipValue || structure.startingStack,
+      entryChipValue: game.entryChipValue || structure.startingStack,
       entries: game.entries,
       rebuys: game.rebuys,
       addons: game.addons,
       totalChips: game.totalChips,
-      chipAverage: Math.floor(game.totalChips / game.playersRemaining),
+      chipAverage:
+        game.playersRemaining > 0
+          ? Math.floor(game.totalChips / game.playersRemaining)
+          : 0,
       serverNow: new Date().toISOString(),
       structure,
     };
@@ -238,8 +274,12 @@ export class GamesService {
       phaseStartedAt: game.phaseStartedAt,
       phaseEndsAt: game.phaseEndsAt,
       pausedRemainingMs: game.pausedRemainingMs,
-      initialPlayers: game.initialPlayers,
+      totalPlayers: game.initialPlayers,
       playersRemaining: game.playersRemaining,
+      reservationChipValue: game.reservationChipValue,
+      reservationChipCount: game.reservationChipCount,
+      rebuyChipValue: game.rebuyChipValue,
+      entryChipValue: game.entryChipValue,
       entries: game.entries,
       rebuys: game.rebuys,
       addons: game.addons,

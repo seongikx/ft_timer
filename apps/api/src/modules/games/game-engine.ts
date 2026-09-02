@@ -2,6 +2,7 @@ import { BadRequestException } from "@nestjs/common";
 import type {
   BlindLevel,
   GameCommandInput,
+  GameMetric,
   GameStatus,
 } from "@ft-timer/contracts";
 
@@ -11,8 +12,12 @@ export interface GameEngineState {
   phaseStartedAt: Date | null;
   phaseEndsAt: Date | null;
   pausedRemainingMs: number | null;
-  initialPlayers: number;
+  totalPlayers: number;
   playersRemaining: number;
+  reservationChipValue: number;
+  reservationChipCount: number;
+  rebuyChipValue: number;
+  entryChipValue: number;
   entries: number;
   rebuys: number;
   addons: number;
@@ -83,18 +88,28 @@ export function applyGameCommand(
       requireNotFinished(state);
       state.entries += 1;
       state.playersRemaining += 1;
-      state.totalChips += positiveAmount(command.amount, startingStack);
+      state.totalPlayers += 1;
+      state.totalChips += positiveAmount(
+        command.amount,
+        state.entryChipValue || startingStack,
+      );
       break;
     case "ADD_REBUY":
       requireNotFinished(state);
       state.rebuys += 1;
       state.playersRemaining += 1;
-      state.totalChips += positiveAmount(command.amount, startingStack);
+      state.totalChips += positiveAmount(
+        command.amount,
+        state.rebuyChipValue || state.entryChipValue || startingStack,
+      );
       break;
     case "ADD_ADDON":
       requireNotFinished(state);
       state.addons += 1;
-      state.totalChips += positiveAmount(command.amount, startingStack);
+      state.totalChips += positiveAmount(
+        command.amount,
+        state.entryChipValue || startingStack,
+      );
       break;
     case "PLAYER_ELIMINATED":
       requireStatus(state, ["RUNNING", "PAUSED"]);
@@ -119,6 +134,25 @@ export function applyGameCommand(
       state.totalChips += amount;
       break;
     }
+    case "ADJUST_TIME": {
+      requireStatus(state, ["RUNNING", "PAUSED"]);
+      const amountMs = (command.amount ?? 0) * 1_000;
+      if (state.status === "RUNNING") {
+        const adjusted =
+          (state.phaseEndsAt?.getTime() ?? now.getTime()) + amountMs;
+        state.phaseEndsAt = new Date(Math.max(now.getTime(), adjusted));
+      } else {
+        state.pausedRemainingMs = Math.max(
+          0,
+          (state.pausedRemainingMs ?? 0) + amountMs,
+        );
+      }
+      break;
+    }
+    case "SET_METRIC":
+      requireNotFinished(state);
+      setMetric(state, command.metric, command.value);
+      break;
     case "FINISH":
       requireStatus(state, ["RUNNING", "PAUSED"]);
       finish(state);
@@ -127,9 +161,51 @@ export function applyGameCommand(
 
   return {
     state,
-    eventType: command.type,
-    payload: command.amount === undefined ? {} : { amount: command.amount },
+    eventType: eventTypeFor(command.type),
+    payload: {
+      ...(command.amount === undefined ? {} : { amount: command.amount }),
+      ...(command.metric === undefined ? {} : { metric: command.metric }),
+      ...(command.value === undefined ? {} : { value: command.value }),
+    },
   };
+}
+
+function setMetric(
+  state: GameEngineState,
+  metric: GameMetric | undefined,
+  value: number | undefined,
+) {
+  if (metric === undefined || value === undefined) {
+    throw new BadRequestException("변경할 운영 수치와 값이 필요합니다.");
+  }
+  if (metric === "totalPlayers" && value < state.playersRemaining) {
+    throw new BadRequestException(
+      "총 인원은 현재 남은 인원보다 작을 수 없습니다.",
+    );
+  }
+  if (metric === "playersRemaining" && value > state.totalPlayers) {
+    throw new BadRequestException("남은 인원은 총 인원보다 클 수 없습니다.");
+  }
+  state[metric] = value;
+}
+
+function eventTypeFor(type: GameCommandInput["type"]): string {
+  return {
+    START: "GAME_STARTED",
+    PAUSE: "GAME_PAUSED",
+    RESUME: "GAME_RESUMED",
+    NEXT_LEVEL: "LEVEL_ADVANCED",
+    PREVIOUS_LEVEL: "LEVEL_REVERSED",
+    ADD_ENTRY: "ENTRY_UPDATED",
+    ADD_REBUY: "REBUY_UPDATED",
+    ADD_ADDON: "ADDON_UPDATED",
+    PLAYER_ELIMINATED: "PLAYER_COUNT_UPDATED",
+    PLAYER_REINSTATED: "PLAYER_COUNT_UPDATED",
+    ADJUST_CHIPS: "CHIP_COUNT_UPDATED",
+    ADJUST_TIME: "TIMER_ADJUSTED",
+    SET_METRIC: "GAME_METRIC_UPDATED",
+    FINISH: "GAME_FINISHED",
+  }[type];
 }
 
 export function reconcileExpiredGame(
