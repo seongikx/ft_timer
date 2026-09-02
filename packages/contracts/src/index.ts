@@ -1,0 +1,146 @@
+import { z } from "zod";
+
+export const organizationRoleSchema = z.enum([
+  "OWNER",
+  "MANAGER",
+  "DEALER",
+]);
+export type OrganizationRole = z.infer<typeof organizationRoleSchema>;
+
+export const gameStatusSchema = z.enum([
+  "DRAFT",
+  "RUNNING",
+  "PAUSED",
+  "FINISHED",
+  "CANCELED",
+]);
+export type GameStatus = z.infer<typeof gameStatusSchema>;
+
+export const blindLevelTypeSchema = z.enum(["BLIND", "BREAK"]);
+export type BlindLevelType = z.infer<typeof blindLevelTypeSchema>;
+
+export const gameCommandTypeSchema = z.enum([
+  "START",
+  "PAUSE",
+  "RESUME",
+  "NEXT_LEVEL",
+  "PREVIOUS_LEVEL",
+  "ADD_ENTRY",
+  "ADD_REBUY",
+  "ADD_ADDON",
+  "PLAYER_ELIMINATED",
+  "PLAYER_REINSTATED",
+  "ADJUST_CHIPS",
+  "FINISH",
+]);
+export type GameCommandType = z.infer<typeof gameCommandTypeSchema>;
+
+export const createOrganizationSchema = z.object({
+  name: z.string().trim().min(2, "펍 이름을 두 글자 이상 입력해 주세요.").max(80),
+  slug: z
+    .string()
+    .trim()
+    .min(2)
+    .max(40)
+    .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "영문 소문자, 숫자, 하이픈만 사용할 수 있습니다."),
+  timezone: z.string().default("Asia/Seoul"),
+});
+export type CreateOrganizationInput = z.infer<
+  typeof createOrganizationSchema
+>;
+
+export const blindLevelInputSchema = z
+  .object({
+    type: blindLevelTypeSchema,
+    durationSeconds: z.number().int().min(60).max(86_400),
+    smallBlind: z.number().int().nonnegative().nullable().default(null),
+    bigBlind: z.number().int().nonnegative().nullable().default(null),
+    ante: z.number().int().nonnegative().nullable().default(null),
+    label: z.string().trim().max(60).nullable().default(null),
+  })
+  .superRefine((level, context) => {
+    if (
+      level.type === "BLIND" &&
+      (!level.smallBlind || !level.bigBlind || level.bigBlind < level.smallBlind)
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "블라인드 레벨은 유효한 스몰·빅 블라인드가 필요합니다.",
+      });
+    }
+  });
+export type BlindLevelInput = z.infer<typeof blindLevelInputSchema>;
+
+export const createBlindStructureSchema = z.object({
+  organizationId: z.uuid(),
+  name: z.string().trim().min(2).max(80),
+  startingStack: z.number().int().min(100).max(10_000_000),
+  levels: z.array(blindLevelInputSchema).min(1).max(100),
+});
+export type CreateBlindStructureInput = z.infer<
+  typeof createBlindStructureSchema
+>;
+
+export const createGameSchema = z.object({
+  organizationId: z.uuid(),
+  blindStructureId: z.uuid(),
+  name: z.string().trim().min(2).max(100),
+  initialPlayers: z.number().int().min(2).max(10_000),
+  scheduledAt: z.iso.datetime().nullable().default(null),
+});
+export type CreateGameInput = z.infer<typeof createGameSchema>;
+
+export const gameCommandSchema = z.object({
+  type: gameCommandTypeSchema,
+  expectedRevision: z.number().int().nonnegative(),
+  amount: z.number().int().positive().optional(),
+});
+export type GameCommandInput = z.infer<typeof gameCommandSchema>;
+
+export interface OrganizationSummary {
+  id: string;
+  name: string;
+  slug: string;
+  timezone: string;
+  role: OrganizationRole;
+}
+
+export interface BlindLevel {
+  id: string;
+  position: number;
+  type: BlindLevelType;
+  durationSeconds: number;
+  smallBlind: number | null;
+  bigBlind: number | null;
+  ante: number | null;
+  label: string | null;
+}
+
+export interface BlindStructure {
+  id: string;
+  organizationId: string;
+  name: string;
+  startingStack: number;
+  levels: BlindLevel[];
+}
+
+export interface GameSnapshot {
+  id: string;
+  organizationId: string;
+  name: string;
+  status: GameStatus;
+  revision: number;
+  currentLevelIndex: number;
+  phaseStartedAt: string | null;
+  phaseEndsAt: string | null;
+  pausedRemainingMs: number | null;
+  initialPlayers: number;
+  playersRemaining: number;
+  entries: number;
+  rebuys: number;
+  addons: number;
+  totalChips: number;
+  chipAverage: number;
+  serverNow: string;
+  structure: BlindStructure;
+}

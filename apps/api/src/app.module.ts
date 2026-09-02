@@ -1,10 +1,53 @@
-import { Module } from '@nestjs/common';
-import { AppController } from './app.controller.js';
-import { AppService } from './app.service.js';
+import { Module } from "@nestjs/common";
+import { ConfigModule } from "@nestjs/config";
+import { z } from "zod";
+
+import { AuthModule } from "./common/auth/auth.module.js";
+import { DatabaseModule } from "./common/database/database.module.js";
+import { HealthModule } from "./modules/health/health.module.js";
+import { OrganizationsModule } from "./modules/organizations/organizations.module.js";
+
+const environmentSchema = z
+  .object({
+    NODE_ENV: z
+      .enum(["development", "test", "production"])
+      .default("development"),
+    API_PORT: z.coerce.number().int().min(1).max(65_535).default(4000),
+    DATABASE_URL: z.string().min(1),
+    DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(50).default(10),
+    CORS_ORIGIN: z.string().default("http://localhost:3000"),
+    AUTH_MODE: z.enum(["development", "supabase"]).default("supabase"),
+    DEV_USER_ID: z.uuid().default("00000000-0000-4000-8000-000000000001"),
+    SUPABASE_URL: z.string().url().optional(),
+    SUPABASE_ANON_KEY: z.string().optional(),
+    SUPABASE_SERVICE_ROLE_KEY: z.string().optional(),
+  })
+  .superRefine((environment, context) => {
+    if (
+      environment.AUTH_MODE === "supabase" &&
+      (!environment.SUPABASE_URL || !environment.SUPABASE_ANON_KEY)
+    ) {
+      context.addIssue({
+        code: "custom",
+        message:
+          "SUPABASE_URL and SUPABASE_ANON_KEY are required in supabase auth mode.",
+      });
+    }
+  });
 
 @Module({
-  imports: [],
-  controllers: [AppController],
-  providers: [AppService],
+  imports: [
+    ConfigModule.forRoot({
+      cache: true,
+      envFilePath: [".env", "../../.env"],
+      isGlobal: true,
+      validate: (environment) => environmentSchema.parse(environment),
+    }),
+    AuthModule,
+    DatabaseModule,
+    HealthModule,
+    OrganizationsModule,
+  ],
 })
 export class AppModule {}
+
