@@ -8,7 +8,6 @@ import {
   ArrowRight,
   CalendarClock,
   CircleAlert,
-  Layers3,
   LoaderCircle,
   MonitorUp,
   Plus,
@@ -16,15 +15,14 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type {
-  BlindLevelInput,
   BlindStructure,
-  CreateBlindStructureInput,
   CreateGameInput,
   GameSnapshot,
   GameSummary,
   OrganizationSummary,
 } from "@ft-timer/contracts";
 
+import { BlindStructureManager } from "@/components/blind-structures/blind-structure-manager";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -47,89 +45,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
 import { selectedOrganizationIdAtom } from "@/lib/state";
 import { cn } from "@/lib/utils";
-
-const tournamentPreset: BlindLevelInput[] = [
-  {
-    type: "BLIND",
-    durationSeconds: 900,
-    smallBlind: 100,
-    bigBlind: 200,
-    ante: 200,
-    label: null,
-  },
-  {
-    type: "BLIND",
-    durationSeconds: 900,
-    smallBlind: 200,
-    bigBlind: 300,
-    ante: 300,
-    label: null,
-  },
-  {
-    type: "BLIND",
-    durationSeconds: 900,
-    smallBlind: 200,
-    bigBlind: 400,
-    ante: 400,
-    label: null,
-  },
-  {
-    type: "BREAK",
-    durationSeconds: 600,
-    smallBlind: null,
-    bigBlind: null,
-    ante: null,
-    label: "첫 번째 브레이크",
-  },
-  {
-    type: "BLIND",
-    durationSeconds: 900,
-    smallBlind: 300,
-    bigBlind: 600,
-    ante: 600,
-    label: null,
-  },
-  {
-    type: "BLIND",
-    durationSeconds: 900,
-    smallBlind: 400,
-    bigBlind: 800,
-    ante: 800,
-    label: null,
-  },
-  {
-    type: "BLIND",
-    durationSeconds: 900,
-    smallBlind: 500,
-    bigBlind: 1_000,
-    ante: 1_000,
-    label: null,
-  },
-  {
-    type: "BREAK",
-    durationSeconds: 600,
-    smallBlind: null,
-    bigBlind: null,
-    ante: null,
-    label: "두 번째 브레이크",
-  },
-  {
-    type: "BLIND",
-    durationSeconds: 900,
-    smallBlind: 1_000,
-    bigBlind: 2_000,
-    ante: 2_000,
-    label: null,
-  },
-  {
-    type: "BLIND",
-    durationSeconds: 900,
-    smallBlind: 2_000,
-    bigBlind: 4_000,
-    ante: 4_000,
-    label: null,
-  },
-];
 
 export function DashboardSurface() {
   const [selectedId, setSelectedId] = useAtom(selectedOrganizationIdAtom);
@@ -312,28 +227,6 @@ function OrganizationDashboard({
     queryFn: () =>
       apiFetch<GameSummary[]>(`/games?organizationId=${organization.id}`),
   });
-  const createPreset = useMutation({
-    mutationFn: () => {
-      const input: CreateBlindStructureInput = {
-        organizationId: organization.id,
-        name: "15분 스탠다드",
-        startingStack: 20_000,
-        levels: tournamentPreset,
-      };
-      return apiFetch<BlindStructure>("/blind-structures", {
-        method: "POST",
-        body: JSON.stringify(input),
-      });
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({
-        queryKey: ["blind-structures", organization.id],
-      });
-      toast.success("기본 블라인드 구조를 만들었습니다.");
-    },
-    onError: (error: Error) => toast.error(error.message),
-  });
-
   const runningGames =
     games.data?.filter(
       (game) => game.status === "RUNNING" || game.status === "PAUSED",
@@ -356,7 +249,7 @@ function OrganizationDashboard({
           label="남은 플레이어"
           value={`${totalPlayers}명`}
         />
-        <StatCard icon={MonitorUp} label="실시간 화면" value="페어링 준비" />
+        <StatCard icon={MonitorUp} label="실시간 화면" value="URL 공유" />
       </section>
 
       <section className="grid gap-6 lg:grid-cols-[1.45fr_0.75fr]">
@@ -405,58 +298,11 @@ function OrganizationDashboard({
           </CardContent>
         </Card>
 
-        <Card className="border-0 shadow-sm">
-          <CardHeader>
-            <CardTitle>블라인드 구조</CardTitle>
-            <CardDescription>
-              게임에서 사용할 레벨과 브레이크입니다.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            {structures.isPending ? (
-              <Skeleton className="h-28 w-full" />
-            ) : structures.data?.length ? (
-              <div className="space-y-3">
-                {structures.data.map((structure) => (
-                  <div
-                    className="rounded-xl border bg-secondary/35 p-4"
-                    key={structure.id}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="font-bold">{structure.name}</p>
-                      <Badge variant="secondary">
-                        {structure.levels.length} 레벨
-                      </Badge>
-                    </div>
-                    <p className="mt-2 text-sm text-muted-foreground">
-                      시작 스택{" "}
-                      {structure.startingStack.toLocaleString("ko-KR")}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="rounded-xl border border-dashed p-5 text-center">
-                <Layers3 className="mx-auto size-7 text-muted-foreground" />
-                <p className="mt-3 text-sm font-bold">추천 구조로 바로 시작</p>
-                <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                  15분 레벨과 10분 브레이크가 포함됩니다.
-                </p>
-                <Button
-                  className="mt-4 w-full"
-                  disabled={createPreset.isPending}
-                  onClick={() => createPreset.mutate()}
-                  variant="outline"
-                >
-                  {createPreset.isPending && (
-                    <LoaderCircle className="animate-spin" />
-                  )}{" "}
-                  기본 구조 만들기
-                </Button>
-              </div>
-            )}
-          </CardContent>
-        </Card>
+        <BlindStructureManager
+          isLoading={structures.isPending}
+          organizationId={organization.id}
+          structures={structures.data ?? []}
+        />
       </section>
     </div>
   );

@@ -100,6 +100,13 @@ export type CreateBlindStructureInput = z.infer<
   typeof createBlindStructureSchema
 >;
 
+export const updateBlindStructureSchema = createBlindStructureSchema.omit({
+  organizationId: true,
+});
+export type UpdateBlindStructureInput = z.infer<
+  typeof updateBlindStructureSchema
+>;
+
 export const createGameSchema = z.object({
   organizationId: z.uuid(),
   blindStructureId: z.uuid(),

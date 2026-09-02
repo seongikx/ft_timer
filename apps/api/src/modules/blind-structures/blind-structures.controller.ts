@@ -1,8 +1,19 @@
-import { Body, Controller, Get, Param, Post, Query } from "@nestjs/common";
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Post,
+  Put,
+  Query,
+} from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import {
   createBlindStructureSchema,
+  updateBlindStructureSchema,
   type CreateBlindStructureInput,
+  type UpdateBlindStructureInput,
 } from "@ft-timer/contracts";
 import { z } from "zod";
 
@@ -43,5 +54,22 @@ export class BlindStructuresController {
     input: CreateBlindStructureInput,
   ) {
     return this.structures.create(user.id, input);
+  }
+
+  @Put(":id")
+  @ApiOperation({ summary: "블라인드 구조 수정" })
+  update(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("id") id: string,
+    @Body(new ZodValidationPipe(updateBlindStructureSchema))
+    input: UpdateBlindStructureInput,
+  ) {
+    return this.structures.update(user.id, id, input);
+  }
+
+  @Delete(":id")
+  @ApiOperation({ summary: "블라인드 구조 삭제" })
+  remove(@CurrentUser() user: AuthenticatedUser, @Param("id") id: string) {
+    return this.structures.remove(user.id, id);
   }
 }
