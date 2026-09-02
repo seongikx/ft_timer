@@ -1,0 +1,35 @@
+# dependencies
+node_modules/
+.pnpm-store/
+
+# build output
+.next/
+dist/
+coverage/
+*.tsbuildinfo
+
+# environment and secrets
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# local tooling
+.turbo/
+.vercel/
+.idea/
+.vscode/
+
+# operating systems
+.DS_Store
+**/.DS_Store
+Thumbs.db
+
+# logs
+*.log
+pnpm-debug.log*
+
+# test artifacts
+playwright-report/
+test-results/
+
