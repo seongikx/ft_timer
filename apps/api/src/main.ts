@@ -18,6 +18,7 @@ async function bootstrap() {
   app.enableShutdownHooks();
   app.enableCors({
     credentials: true,
+    methods: ["GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS"],
     origin: config
       .getOrThrow<string>("CORS_ORIGIN")
       .split(",")

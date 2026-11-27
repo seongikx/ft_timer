@@ -1,11 +1,28 @@
 "use client";
 
 import { useState } from "react";
+import {
+  closestCenter,
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  TouchSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import {
+  arrayMove,
+  SortableContext,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
-  ChevronDown,
-  ChevronUp,
   Coffee,
+  GripVertical,
   LoaderCircle,
   Pencil,
   Plus,
@@ -35,11 +52,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
+import { cn } from "@/lib/utils";
 
+type DraftLevel = BlindLevelInput & { rowId: string };
 type StructureDraft = {
   name: string;
   startingStack: number;
-  levels: BlindLevelInput[];
+  levels: DraftLevel[];
 };
 
 const recommendedLevels: BlindLevelInput[] = [
@@ -70,10 +89,11 @@ export function BlindStructureManager({
   const save = useMutation({
     mutationFn: async () => {
       if (!draft) throw new Error("저장할 구조가 없습니다.");
+      const payload = toInput(draft);
       if (editingId === "new") {
         const input: CreateBlindStructureInput = {
           organizationId,
-          ...draft,
+          ...payload,
         };
         return apiFetch<BlindStructure>("/blind-structures", {
           method: "POST",
@@ -81,10 +101,9 @@ export function BlindStructureManager({
         });
       }
       if (!editingId) throw new Error("수정할 구조가 없습니다.");
-      const input: UpdateBlindStructureInput = draft;
       return apiFetch<BlindStructure>(`/blind-structures/${editingId}`, {
         method: "PUT",
-        body: JSON.stringify(input),
+        body: JSON.stringify(payload),
       });
     },
     onSuccess: () => {
@@ -96,6 +115,30 @@ export function BlindStructureManager({
       toast.success("블라인드 구조를 저장했습니다.");
     },
     onError: (error: Error) => toast.error(error.message),
+  });
+  const reorder = useMutation({
+    mutationFn: ({
+      id,
+      nextDraft,
+    }: {
+      id: string;
+      nextDraft: StructureDraft;
+      previousDraft: StructureDraft;
+    }) =>
+      apiFetch<BlindStructure>(`/blind-structures/${id}`, {
+        method: "PUT",
+        body: JSON.stringify(toInput(nextDraft)),
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: ["blind-structures", organizationId],
+      });
+      toast.success("변경한 순서를 저장했습니다.");
+    },
+    onError: (error: Error, { previousDraft }) => {
+      setDraft(previousDraft);
+      toast.error(error.message);
+    },
   });
   const remove = useMutation({
     mutationFn: (id: string) =>
@@ -116,9 +159,9 @@ export function BlindStructureManager({
     setDraft({
       name: recommended ? "15분 스탠다드" : "새 블라인드 구조",
       startingStack: 20_000,
-      levels: recommended
-        ? recommendedLevels.map((level) => ({ ...level }))
-        : [blind(100, 200, 200)],
+      levels: (recommended ? recommendedLevels : [blind(100, 200, 200)]).map(
+        withRowId,
+      ),
     });
   };
   const beginEdit = (structure: BlindStructure) => {
@@ -126,19 +169,25 @@ export function BlindStructureManager({
     setDraft({
       name: structure.name,
       startingStack: structure.startingStack,
-      levels: structure.levels.map(
-        ({ id: _id, position: _position, ...level }) => level,
-      ),
+      levels: structure.levels.map((level) => ({
+        type: level.type,
+        durationSeconds: level.durationSeconds,
+        smallBlind: level.smallBlind,
+        bigBlind: level.bigBlind,
+        ante: level.ante,
+        label: level.label,
+        rowId: level.id,
+      })),
     });
   };
 
   return (
     <Card className="border-0 shadow-sm">
-      <CardHeader className="gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <CardHeader className="gap-4 border-b sm:flex-row sm:items-center sm:justify-between">
         <div>
           <CardTitle>블라인드 구조</CardTitle>
           <CardDescription>
-            레벨과 휴식을 직접 추가하고 순서를 관리합니다.
+            레벨과 휴식을 추가하고 드래그해서 경기 흐름을 정리하세요.
           </CardDescription>
         </div>
         {!draft && (
@@ -156,29 +205,39 @@ export function BlindStructureManager({
           </div>
         )}
       </CardHeader>
-      <CardContent>
+      <CardContent className="pt-6">
         {isLoading ? (
-          <Skeleton className="h-36 w-full" />
+          <Skeleton className="h-60 w-full" />
         ) : draft ? (
           <StructureEditor
             draft={draft}
-            isSaving={save.isPending}
+            isSaving={save.isPending || reorder.isPending}
             onCancel={() => {
               setEditingId(null);
               setDraft(null);
             }}
             onChange={setDraft}
+            onReorder={(nextDraft) => {
+              setDraft(nextDraft);
+              if (editingId && editingId !== "new") {
+                reorder.mutate({
+                  id: editingId,
+                  nextDraft,
+                  previousDraft: draft,
+                });
+              }
+            }}
             onSave={() => save.mutate()}
           />
         ) : structures.length ? (
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
             {structures.map((structure) => (
               <div
-                className="flex items-center justify-between gap-4 rounded-2xl border bg-secondary/25 p-4"
+                className="flex min-h-24 items-center justify-between gap-4 rounded-2xl border bg-secondary/25 p-5"
                 key={structure.id}
               >
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <p className="truncate font-bold">{structure.name}</p>
                     <Badge variant="secondary">
                       {structure.levels.length} rows
@@ -218,7 +277,7 @@ export function BlindStructureManager({
             ))}
           </div>
         ) : (
-          <div className="rounded-2xl border border-dashed px-5 py-9 text-center">
+          <div className="rounded-2xl border border-dashed px-5 py-12 text-center">
             <p className="font-bold">아직 블라인드 구조가 없습니다.</p>
             <p className="mt-1 text-sm text-muted-foreground">
               추천 구조를 불러오거나 빈 구조부터 직접 만드세요.
@@ -235,36 +294,48 @@ function StructureEditor({
   isSaving,
   onCancel,
   onChange,
+  onReorder,
   onSave,
 }: {
   draft: StructureDraft;
   isSaving: boolean;
   onCancel: () => void;
   onChange: (draft: StructureDraft) => void;
+  onReorder: (draft: StructureDraft) => void;
   onSave: () => void;
 }) {
-  const setLevel = (index: number, next: BlindLevelInput) => {
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
+    useSensor(TouchSensor, {
+      activationConstraint: { delay: 180, tolerance: 5 },
+    }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    }),
+  );
+  const setLevel = (index: number, next: DraftLevel) => {
     const levels = [...draft.levels];
     levels[index] = next;
     onChange({ ...draft, levels });
   };
-  const move = (index: number, direction: -1 | 1) => {
-    const target = index + direction;
-    if (target < 0 || target >= draft.levels.length) return;
-    const levels = [...draft.levels];
-    [levels[index], levels[target]] = [levels[target]!, levels[index]!];
-    onChange({ ...draft, levels });
+  const onDragEnd = ({ active, over }: DragEndEvent) => {
+    if (isSaving) return;
+    if (!over || active.id === over.id) return;
+    const from = draft.levels.findIndex((level) => level.rowId === active.id);
+    const to = draft.levels.findIndex((level) => level.rowId === over.id);
+    if (from < 0 || to < 0) return;
+    onReorder({ ...draft, levels: arrayMove(draft.levels, from, to) });
   };
 
   return (
     <form
-      className="space-y-5"
+      className="space-y-6"
       onSubmit={(event) => {
         event.preventDefault();
         onSave();
       }}
     >
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-4 md:grid-cols-2">
         <div className="space-y-2">
           <Label htmlFor="structure-name">구조 이름</Label>
           <Input
@@ -281,6 +352,7 @@ function StructureEditor({
         <div className="space-y-2">
           <Label htmlFor="starting-stack">참가칩 기본값</Label>
           <Input
+            className="font-mono tabular-nums"
             id="starting-stack"
             min={100}
             onChange={(event) =>
@@ -296,109 +368,54 @@ function StructureEditor({
         </div>
       </div>
 
-      <div className="space-y-2">
-        {draft.levels.map((level, index) => {
-          const levelNumber = draft.levels
-            .slice(0, index + 1)
-            .filter((item) => item.type === "BLIND").length;
-          return (
-            <div
-              className="grid items-end gap-2 rounded-2xl border bg-background p-3 lg:grid-cols-[5rem_1fr_1fr_1fr_6rem_auto]"
-              key={`${level.type}-${index}`}
-            >
-              <div className="space-y-2">
-                <Label>{level.type === "BREAK" ? "구분" : "레벨"}</Label>
-                <div className="flex h-8 items-center font-mono text-sm font-black">
-                  {level.type === "BREAK" ? "BREAK" : `L${levelNumber}`}
-                </div>
-              </div>
-              {level.type === "BLIND" ? (
-                <>
-                  <NumberField
-                    label="SB"
-                    onChange={(smallBlind) =>
-                      setLevel(index, { ...level, smallBlind })
-                    }
-                    value={level.smallBlind ?? 0}
-                  />
-                  <NumberField
-                    label="BB"
-                    onChange={(bigBlind) =>
-                      setLevel(index, { ...level, bigBlind })
-                    }
-                    value={level.bigBlind ?? 0}
-                  />
-                  <NumberField
-                    label="Ante"
-                    onChange={(ante) => setLevel(index, { ...level, ante })}
-                    value={level.ante ?? 0}
-                  />
-                </>
-              ) : (
-                <div className="space-y-2 lg:col-span-3">
-                  <Label>휴식 이름</Label>
-                  <Input
-                    onChange={(event) =>
-                      setLevel(index, { ...level, label: event.target.value })
-                    }
-                    value={level.label ?? ""}
-                  />
-                </div>
-              )}
-              <NumberField
-                label="시간(분)"
-                min={1}
-                onChange={(minutes) =>
-                  setLevel(index, {
-                    ...level,
-                    durationSeconds: minutes * 60,
-                  })
-                }
-                value={level.durationSeconds / 60}
-              />
-              <div className="flex gap-1">
-                <Button
-                  aria-label="위로 이동"
-                  disabled={index === 0}
-                  onClick={() => move(index, -1)}
-                  size="icon"
-                  type="button"
-                  variant="ghost"
-                >
-                  <ChevronUp />
-                </Button>
-                <Button
-                  aria-label="아래로 이동"
-                  disabled={index === draft.levels.length - 1}
-                  onClick={() => move(index, 1)}
-                  size="icon"
-                  type="button"
-                  variant="ghost"
-                >
-                  <ChevronDown />
-                </Button>
-                <Button
-                  aria-label="행 삭제"
-                  disabled={draft.levels.length === 1}
-                  onClick={() =>
+      <div>
+        <div className="mb-2 hidden grid-cols-[2.75rem_minmax(4rem,.55fr)_minmax(7.5rem,1fr)_minmax(7.5rem,1fr)_minmax(7.5rem,1fr)_minmax(6.5rem,.75fr)_2.75rem] gap-3 px-3 text-xs font-bold text-muted-foreground md:grid">
+          <span className="sr-only">이동</span>
+          <span>LEVEL</span>
+          <span>SB</span>
+          <span>BB</span>
+          <span>ANTE</span>
+          <span>시간(분)</span>
+          <span className="sr-only">삭제</span>
+        </div>
+        <DndContext
+          collisionDetection={closestCenter}
+          onDragEnd={onDragEnd}
+          sensors={sensors}
+        >
+          <SortableContext
+            items={draft.levels.map((level) => level.rowId)}
+            strategy={verticalListSortingStrategy}
+          >
+            <div className="space-y-2">
+              {draft.levels.map((level, index) => (
+                <SortableLevelRow
+                  canDelete={draft.levels.length > 1}
+                  disabled={isSaving}
+                  key={level.rowId}
+                  level={level}
+                  levelNumber={
+                    draft.levels
+                      .slice(0, index + 1)
+                      .filter((item) => item.type === "BLIND").length
+                  }
+                  onChange={(next) => setLevel(index, next)}
+                  onDelete={() =>
                     onChange({
                       ...draft,
-                      levels: draft.levels.filter((_, row) => row !== index),
+                      levels: draft.levels.filter(
+                        (item) => item.rowId !== level.rowId,
+                      ),
                     })
                   }
-                  size="icon"
-                  type="button"
-                  variant="ghost"
-                >
-                  <Trash2 />
-                </Button>
-              </div>
+                />
+              ))}
             </div>
-          );
-        })}
+          </SortableContext>
+        </DndContext>
       </div>
 
-      <div className="flex flex-wrap justify-between gap-3">
+      <div className="flex flex-col justify-between gap-3 border-t pt-5 sm:flex-row">
         <div className="flex flex-wrap gap-2">
           <Button
             onClick={() => {
@@ -409,10 +426,12 @@ function StructureEditor({
                 ...draft,
                 levels: [
                   ...draft.levels,
-                  blind(
-                    previous?.bigBlind ?? 100,
-                    (previous?.bigBlind ?? 100) * 2,
-                    (previous?.ante ?? 100) * 2,
+                  withRowId(
+                    blind(
+                      previous?.bigBlind ?? 100,
+                      (previous?.bigBlind ?? 100) * 2,
+                      (previous?.ante ?? 100) * 2,
+                    ),
                   ),
                 ],
               });
@@ -426,7 +445,7 @@ function StructureEditor({
             onClick={() =>
               onChange({
                 ...draft,
-                levels: [...draft.levels, breakLevel("휴식", 10)],
+                levels: [...draft.levels, withRowId(breakLevel("휴식", 10))],
               })
             }
             type="button"
@@ -435,7 +454,7 @@ function StructureEditor({
             <Coffee /> 휴식 추가
           </Button>
         </div>
-        <div className="flex gap-2">
+        <div className="flex justify-end gap-2">
           <Button onClick={onCancel} type="button" variant="ghost">
             <X /> 취소
           </Button>
@@ -446,6 +465,116 @@ function StructureEditor({
         </div>
       </div>
     </form>
+  );
+}
+
+function SortableLevelRow({
+  level,
+  levelNumber,
+  canDelete,
+  disabled,
+  onChange,
+  onDelete,
+}: {
+  level: DraftLevel;
+  levelNumber: number;
+  canDelete: boolean;
+  disabled: boolean;
+  onChange: (level: DraftLevel) => void;
+  onDelete: () => void;
+}) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: level.rowId, disabled });
+  return (
+    <div
+      className={cn(
+        "grid gap-3 rounded-2xl border bg-background p-3 transition-shadow md:grid-cols-[2.75rem_minmax(4rem,.55fr)_minmax(7.5rem,1fr)_minmax(7.5rem,1fr)_minmax(7.5rem,1fr)_minmax(6.5rem,.75fr)_2.75rem] md:items-center",
+        isDragging &&
+          "relative z-20 border-primary/50 opacity-70 shadow-xl ring-2 ring-primary/20",
+      )}
+      ref={setNodeRef}
+      style={{ transform: CSS.Transform.toString(transform), transition }}
+    >
+      <button
+        aria-label={`${level.type === "BREAK" ? "휴식" : `레벨 ${levelNumber}`} 순서 이동`}
+        className="flex h-10 w-full cursor-grab items-center justify-center rounded-lg border border-dashed text-muted-foreground outline-none hover:border-primary/50 hover:bg-primary/5 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/40 active:cursor-grabbing md:size-10"
+        disabled={disabled}
+        style={{ touchAction: "none" }}
+        type="button"
+        {...attributes}
+        {...listeners}
+      >
+        <GripVertical className="size-5" />
+        <span className="ml-2 text-xs font-bold md:hidden">
+          길게 눌러 순서 이동
+        </span>
+      </button>
+      <div className="flex min-h-10 items-center justify-between rounded-lg bg-secondary/45 px-3 md:bg-transparent md:px-0">
+        <span className="text-xs font-bold text-muted-foreground md:hidden">
+          구분
+        </span>
+        <strong className="font-mono text-sm">
+          {level.type === "BREAK" ? "BREAK" : `L${levelNumber}`}
+        </strong>
+      </div>
+      {level.type === "BLIND" ? (
+        <>
+          <NumberField
+            label="SB"
+            onChange={(smallBlind) => onChange({ ...level, smallBlind })}
+            value={level.smallBlind ?? 0}
+          />
+          <NumberField
+            label="BB"
+            onChange={(bigBlind) => onChange({ ...level, bigBlind })}
+            value={level.bigBlind ?? 0}
+          />
+          <NumberField
+            label="ANTE"
+            onChange={(ante) => onChange({ ...level, ante })}
+            value={level.ante ?? 0}
+          />
+        </>
+      ) : (
+        <div className="space-y-1 md:col-span-3">
+          <Label className="md:sr-only">휴식 이름</Label>
+          <Input
+            className="min-w-0"
+            onChange={(event) =>
+              onChange({ ...level, label: event.target.value })
+            }
+            placeholder="휴식 이름"
+            value={level.label ?? ""}
+          />
+        </div>
+      )}
+      <NumberField
+        label="시간(분)"
+        min={1}
+        onChange={(minutes) =>
+          onChange({ ...level, durationSeconds: minutes * 60 })
+        }
+        value={level.durationSeconds / 60}
+      />
+      <Button
+        aria-label="행 삭제"
+        className="w-full text-destructive md:size-8"
+        disabled={!canDelete}
+        onClick={onDelete}
+        size="icon"
+        type="button"
+        variant="ghost"
+      >
+        <Trash2 />
+        <span className="ml-2 md:hidden">삭제</span>
+      </Button>
+    </div>
   );
 }
 
@@ -461,9 +590,10 @@ function NumberField({
   min?: number;
 }) {
   return (
-    <div className="space-y-2">
-      <Label>{label}</Label>
+    <div className="min-w-0 space-y-1">
+      <Label className="md:sr-only">{label}</Label>
       <Input
+        className="min-w-0 font-mono tabular-nums"
         min={min}
         onChange={(event) => onChange(event.target.valueAsNumber || 0)}
         required
@@ -472,6 +602,25 @@ function NumberField({
       />
     </div>
   );
+}
+
+function toInput(draft: StructureDraft): UpdateBlindStructureInput {
+  return {
+    name: draft.name,
+    startingStack: draft.startingStack,
+    levels: draft.levels.map((level) => ({
+      type: level.type,
+      durationSeconds: level.durationSeconds,
+      smallBlind: level.smallBlind,
+      bigBlind: level.bigBlind,
+      ante: level.ante,
+      label: level.label,
+    })),
+  };
+}
+
+function withRowId(level: BlindLevelInput): DraftLevel {
+  return { ...level, rowId: crypto.randomUUID() };
 }
 
 function blind(

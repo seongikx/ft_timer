@@ -10,7 +10,13 @@ import { subscribeLocalGameEvents } from "@/lib/game-realtime";
 import { createSupabaseBrowserClient } from "@/lib/supabase/browser";
 import { GameDisplayView } from "./game-display-view";
 
-export function LiveDisplay({ gameId }: { gameId: string }) {
+export function LiveDisplay({
+  gameId,
+  backgroundImageUrl,
+}: {
+  gameId: string;
+  backgroundImageUrl?: string | null;
+}) {
   const queryClient = useQueryClient();
   const [supabase] = useState(() => createSupabaseBrowserClient());
   const game = useQuery({
@@ -118,5 +124,7 @@ export function LiveDisplay({ gameId }: { gameId: string }) {
       </main>
     );
   }
-  return <GameDisplayView game={game.data} />;
+  return (
+    <GameDisplayView backgroundImageUrl={backgroundImageUrl} game={game.data} />
+  );
 }

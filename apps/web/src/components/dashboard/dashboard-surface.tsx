@@ -8,6 +8,7 @@ import {
   ArrowRight,
   CalendarClock,
   CircleAlert,
+  Layers3,
   LoaderCircle,
   MonitorUp,
   Plus,
@@ -22,7 +23,6 @@ import type {
   OrganizationSummary,
 } from "@ft-timer/contracts";
 
-import { BlindStructureManager } from "@/components/blind-structures/blind-structure-manager";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -252,7 +252,32 @@ function OrganizationDashboard({
         <StatCard icon={MonitorUp} label="실시간 화면" value="URL 공유" />
       </section>
 
-      <section className="grid gap-6 lg:grid-cols-[1.45fr_0.75fr]">
+      <section className="space-y-6">
+        <Card className="border-0 shadow-sm">
+          <CardContent className="flex flex-col justify-between gap-4 py-5 sm:flex-row sm:items-center">
+            <div className="flex items-start gap-4">
+              <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-primary/15">
+                <Layers3 className="size-5 text-primary-foreground" />
+              </span>
+              <div>
+                <p className="font-bold">블라인드 구조 관리</p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  넓은 전용 화면에서 레벨과 휴식을 만들고 순서를 편집합니다.
+                </p>
+              </div>
+            </div>
+            <Link
+              className={cn(
+                buttonVariants({ variant: "outline" }),
+                "shrink-0 bg-white",
+              )}
+              href="/dashboard/structures"
+            >
+              구조 관리 <ArrowRight />
+            </Link>
+          </CardContent>
+        </Card>
+
         <Card className="border-0 shadow-sm">
           <CardHeader className="flex-row items-center justify-between gap-4">
             <div>
@@ -290,19 +315,13 @@ function OrganizationDashboard({
                 description={
                   structures.data?.length
                     ? "첫 게임을 만들어 타이머를 시작하세요."
-                    : "먼저 오른쪽에서 블라인드 구조를 만들어 주세요."
+                    : "먼저 블라인드 구조 관리에서 구조를 만들어 주세요."
                 }
                 title="아직 게임이 없습니다"
               />
             )}
           </CardContent>
         </Card>
-
-        <BlindStructureManager
-          isLoading={structures.isPending}
-          organizationId={organization.id}
-          structures={structures.data ?? []}
-        />
       </section>
     </div>
   );

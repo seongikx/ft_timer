@@ -1,14 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { LayoutDashboard, LogOut, Settings } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import { Layers3, LayoutDashboard, LogOut, Settings } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { createSupabaseBrowserClient } from "@/lib/supabase/browser";
+import { cn } from "@/lib/utils";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
+  const pathname = usePathname();
 
   async function signOut() {
     await createSupabaseBrowserClient()?.auth.signOut();
@@ -31,10 +33,28 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </Link>
             <nav className="flex items-center gap-1">
               <Link
-                className="flex h-9 items-center gap-2 rounded-lg bg-secondary px-3 text-sm font-semibold"
+                className={cn(
+                  "flex h-9 items-center gap-2 rounded-lg px-3 text-sm font-semibold",
+                  pathname === "/dashboard"
+                    ? "bg-secondary"
+                    : "text-muted-foreground",
+                )}
                 href="/dashboard"
               >
                 <LayoutDashboard className="size-4" /> 게임 운영
+              </Link>
+              <Link
+                className={cn(
+                  "flex h-9 items-center gap-2 rounded-lg px-3 text-sm font-semibold",
+                  pathname.startsWith("/dashboard/structures")
+                    ? "bg-secondary"
+                    : "text-muted-foreground",
+                )}
+                href="/dashboard/structures"
+              >
+                <Layers3 className="size-4" />
+                <span className="hidden sm:inline">블라인드 구조</span>
+                <span className="sm:hidden">구조</span>
               </Link>
               <span className="hidden h-9 items-center gap-2 rounded-lg px-3 text-sm text-muted-foreground md:flex">
                 <Settings className="size-4" /> 펍 설정

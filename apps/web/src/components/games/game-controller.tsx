@@ -9,12 +9,14 @@ import {
   ChevronRight,
   Clock3,
   Copy,
+  ImageIcon,
   LoaderCircle,
   Maximize2,
   Minus,
   Pause,
   Play,
   Plus,
+  RotateCcw,
 } from "lucide-react";
 import { toast } from "sonner";
 import type {
@@ -27,6 +29,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
 import { synchronizeGameSnapshot } from "@/lib/game-clock";
@@ -37,6 +40,12 @@ import { cn } from "@/lib/utils";
 export function GameController({ gameId }: { gameId: string }) {
   const queryClient = useQueryClient();
   const [now, setNow] = useState(() => Date.now());
+  const [backgroundUrl, setBackgroundUrl] = useState(() =>
+    typeof window === "undefined"
+      ? ""
+      : (window.localStorage.getItem(`ft-blind:display-background:${gameId}`) ??
+        ""),
+  );
   const reconciledRevision = useRef<number | null>(null);
   const game = useQuery({
     queryKey: ["game", gameId],
@@ -136,6 +145,12 @@ export function GameController({ gameId }: { gameId: string }) {
       metric,
       value,
     });
+  const validBackgroundUrl = normalizeBackgroundUrl(backgroundUrl);
+  const displayPath = `/display/${snapshot.id}${
+    validBackgroundUrl
+      ? `?background=${encodeURIComponent(validBackgroundUrl)}`
+      : ""
+  }`;
 
   return (
     <main className="mx-auto max-w-[96rem] px-5 py-7 lg:px-8">
@@ -164,7 +179,7 @@ export function GameController({ gameId }: { gameId: string }) {
           <Button
             onClick={() => {
               void navigator.clipboard.writeText(
-                `${window.location.origin}/display/${snapshot.id}`,
+                `${window.location.origin}${displayPath}`,
               );
               toast.success("Display URL을 복사했습니다.");
             }}
@@ -175,13 +190,65 @@ export function GameController({ gameId }: { gameId: string }) {
           </Button>
           <Link
             className={cn(buttonVariants({ variant: "outline" }), "bg-white")}
-            href={`/display/${snapshot.id}`}
+            href={displayPath}
             target="_blank"
           >
             <Maximize2 /> Display 열기
           </Link>
         </div>
       </div>
+
+      <Card className="mb-6 border-0 shadow-sm">
+        <CardContent className="flex flex-col gap-4 py-4 lg:flex-row lg:items-end">
+          <div className="flex min-w-0 flex-1 items-start gap-3">
+            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/15">
+              <ImageIcon className="size-5 text-primary-foreground" />
+            </span>
+            <div className="min-w-0 flex-1 space-y-2">
+              <Label htmlFor="display-background-url">
+                Display 배경 이미지 URL
+              </Label>
+              <Input
+                aria-invalid={Boolean(backgroundUrl && !validBackgroundUrl)}
+                id="display-background-url"
+                onBlur={() => {
+                  if (backgroundUrl && !validBackgroundUrl) {
+                    toast.error("http 또는 https 이미지 URL을 입력해 주세요.");
+                    return;
+                  }
+                  if (validBackgroundUrl) {
+                    window.localStorage.setItem(
+                      `ft-blind:display-background:${gameId}`,
+                      validBackgroundUrl,
+                    );
+                  }
+                }}
+                onChange={(event) => setBackgroundUrl(event.target.value)}
+                placeholder="https://example.com/tournament-background.jpg"
+                type="url"
+                value={backgroundUrl}
+              />
+              <p className="text-xs text-muted-foreground">
+                URL을 넣으면 복사·열기 링크에 배경이 포함됩니다. 이미지 위에는
+                자동으로 어두운 오버레이가 적용됩니다.
+              </p>
+            </div>
+          </div>
+          <Button
+            disabled={!backgroundUrl}
+            onClick={() => {
+              setBackgroundUrl("");
+              window.localStorage.removeItem(
+                `ft-blind:display-background:${gameId}`,
+              );
+            }}
+            type="button"
+            variant="outline"
+          >
+            <RotateCcw /> 기본 배경
+          </Button>
+        </CardContent>
+      </Card>
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1.05fr)_minmax(34rem,0.95fr)]">
         <div className="space-y-5">
@@ -390,6 +457,18 @@ export function GameController({ gameId }: { gameId: string }) {
   );
 }
 
+function normalizeBackgroundUrl(value: string): string | null {
+  if (!value || value.length > 2_048) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:"
+      ? url.toString()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 function MetricControl({
   label,
   value,
@@ -404,7 +483,11 @@ function MetricControl({
   onCommit: (value: number) => void;
 }) {
   const [draft, setDraft] = useState(String(value));
-  useEffect(() => setDraft(String(value)), [value]);
+  const [previousValue, setPreviousValue] = useState(value);
+  if (value !== previousValue) {
+    setPreviousValue(value);
+    setDraft(String(value));
+  }
   const commit = (next: number) => {
     const normalized = Math.max(0, Math.round(next));
     setDraft(String(normalized));
