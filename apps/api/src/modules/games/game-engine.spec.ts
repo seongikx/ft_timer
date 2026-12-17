@@ -5,6 +5,7 @@ import type { BlindLevel } from "@ft-timer/contracts";
 import {
   applyGameCommand,
   type GameEngineState,
+  planGameCommandTransitions,
   reconcileExpiredGame,
 } from "./game-engine.js";
 
@@ -156,5 +157,194 @@ describe("game engine", () => {
       "2026-09-02T10:25:00.000Z",
     );
     expect(reconciled?.payload).toEqual({ advancedLevels: 2 });
+  });
+
+  it("pauses at 00:00 when the last level expires instead of auto-finishing", () => {
+    const runningLast: GameEngineState = {
+      ...draftState(),
+      status: "RUNNING",
+      currentLevelIndex: levels.length - 1,
+      phaseStartedAt: new Date("2026-09-02T10:20:00.000Z"),
+      phaseEndsAt: new Date("2026-09-02T10:30:00.000Z"),
+    };
+
+    const reconciled = reconcileExpiredGame(
+      runningLast,
+      levels,
+      new Date("2026-09-02T10:31:00.000Z"),
+    );
+    expect(reconciled?.state.status).toBe("PAUSED");
+    expect(reconciled?.state.pausedRemainingMs).toBe(0);
+    expect(reconciled?.eventType).toBe("LAST_LEVEL_EXPIRED");
+
+    const extended = applyGameCommand(
+      reconciled!.state,
+      levels,
+      20_000,
+      { type: "ADJUST_TIME", expectedRevision: 1, amount: 300 },
+      new Date("2026-09-02T10:31:10.000Z"),
+    );
+    expect(extended.state.pausedRemainingMs).toBe(300_000);
+    const finished = applyGameCommand(extended.state, levels, 20_000, {
+      type: "FINISH",
+      expectedRevision: 2,
+    });
+    expect(finished.state.status).toBe("FINISHED");
+  });
+
+  it("rejects NEXT_LEVEL past the last level and enforces player/time bounds", () => {
+    const runningLast: GameEngineState = {
+      ...draftState(),
+      status: "RUNNING",
+      currentLevelIndex: levels.length - 1,
+      phaseStartedAt: new Date("2026-09-02T10:20:00.000Z"),
+      phaseEndsAt: new Date("2026-09-02T10:30:00.000Z"),
+    };
+
+    expect(() =>
+      applyGameCommand(runningLast, levels, 20_000, {
+        type: "NEXT_LEVEL",
+        expectedRevision: 0,
+      }),
+    ).toThrow();
+
+    const withRebuy = applyGameCommand(draftState(), levels, 20_000, {
+      type: "ADD_REBUY",
+      expectedRevision: 0,
+    }).state;
+    expect(withRebuy.totalPlayers).toBeGreaterThanOrEqual(
+      withRebuy.playersRemaining,
+    );
+
+    expect(() =>
+      applyGameCommand(runningLast, levels, 20_000, {
+        type: "SET_METRIC",
+        expectedRevision: 0,
+        metric: "playersRemaining",
+        value: 0,
+      }),
+    ).toThrow();
+
+    expect(() =>
+      applyGameCommand(runningLast, levels, 20_000, {
+        type: "ADJUST_TIME",
+        expectedRevision: 0,
+        amount: 100_000,
+      }),
+    ).toThrow();
+  });
+
+  it("plans pre-command reconciliation without double-advancing navigation or time adjustments", () => {
+    const expiredLevel0: GameEngineState = {
+      ...draftState(),
+      status: "RUNNING",
+      currentLevelIndex: 0,
+      phaseStartedAt: new Date("2026-09-02T10:00:00.000Z"),
+      phaseEndsAt: new Date("2026-09-02T10:10:00.000Z"),
+    };
+    const justExpired = new Date("2026-09-02T10:10:00.080Z");
+
+    const next = planGameCommandTransitions(
+      expiredLevel0,
+      levels,
+      20_000,
+      { type: "NEXT_LEVEL", expectedRevision: 1 },
+      justExpired,
+    );
+    expect(next).toHaveLength(1);
+    expect(next[0]?.state.currentLevelIndex).toBe(1);
+
+    const expiredLevel1: GameEngineState = {
+      ...expiredLevel0,
+      currentLevelIndex: 1,
+    };
+    const prev = planGameCommandTransitions(
+      expiredLevel1,
+      levels,
+      20_000,
+      { type: "PREVIOUS_LEVEL", expectedRevision: 1 },
+      justExpired,
+    );
+    expect(prev).toHaveLength(1);
+    expect(prev[0]?.state.currentLevelIndex).toBe(0);
+
+    const adjusted = planGameCommandTransitions(
+      expiredLevel0,
+      levels,
+      20_000,
+      { type: "ADJUST_TIME", expectedRevision: 1, amount: 60 },
+      justExpired,
+    );
+    expect(adjusted).toHaveLength(1);
+    expect(adjusted[0]?.state.currentLevelIndex).toBe(0);
+
+    const paused = planGameCommandTransitions(
+      expiredLevel0,
+      levels,
+      20_000,
+      { type: "PAUSE", expectedRevision: 1 },
+      justExpired,
+    );
+    expect(paused).toHaveLength(2);
+    expect(paused[0]?.eventType).toBe("AUTO_LEVEL_ADVANCED");
+    expect(paused[1]?.state.status).toBe("PAUSED");
+    expect(paused[1]?.state.currentLevelIndex).toBe(1);
+
+    const expiredLast: GameEngineState = {
+      ...expiredLevel0,
+      currentLevelIndex: levels.length - 1,
+    };
+    const pausedLast = planGameCommandTransitions(
+      expiredLast,
+      levels,
+      20_000,
+      { type: "PAUSE", expectedRevision: 1 },
+      justExpired,
+    );
+    expect(pausedLast).toHaveLength(1);
+    expect(pausedLast[0]?.eventType).toBe("LAST_LEVEL_EXPIRED");
+    expect(pausedLast[0]?.state.status).toBe("PAUSED");
+
+    const finished = planGameCommandTransitions(
+      expiredLevel0,
+      levels,
+      20_000,
+      { type: "FINISH", expectedRevision: 1 },
+      justExpired,
+    );
+    expect(finished).toHaveLength(1);
+    expect(finished[0]?.state.status).toBe("FINISHED");
+  });
+
+  it("rejects resuming an expired last level at 00:00 and rejects chip values below 1", () => {
+    const pausedLastZero: GameEngineState = {
+      ...draftState(),
+      status: "PAUSED",
+      currentLevelIndex: levels.length - 1,
+      pausedRemainingMs: 0,
+    };
+    expect(() =>
+      applyGameCommand(pausedLastZero, levels, 20_000, {
+        type: "RESUME",
+        expectedRevision: 1,
+      }),
+    ).toThrow();
+
+    expect(() =>
+      applyGameCommand(draftState(), levels, 20_000, {
+        type: "SET_METRIC",
+        expectedRevision: 0,
+        metric: "rebuyChipValue",
+        value: 0,
+      }),
+    ).toThrow();
+    expect(() =>
+      applyGameCommand(draftState(), levels, 20_000, {
+        type: "SET_METRIC",
+        expectedRevision: 0,
+        metric: "entryChipValue",
+        value: 0,
+      }),
+    ).toThrow();
   });
 });

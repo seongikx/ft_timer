@@ -14,15 +14,22 @@ export type Database = NodePgDatabase<typeof schema>;
     {
       provide: Pool,
       inject: [ConfigService],
-      useFactory: (config: ConfigService) =>
-        new Pool({
+      useFactory: (config: ConfigService) => {
+        const ca = config.get<string>("DATABASE_CA_CERT");
+        return new Pool({
           connectionString: config.getOrThrow<string>("DATABASE_URL"),
           max: config.get<number>("DATABASE_POOL_MAX", 10),
           ssl:
             config.get<string>("NODE_ENV") === "production"
-              ? { rejectUnauthorized: false }
+              ? {
+                  rejectUnauthorized:
+                    config.get<string>("DATABASE_SSL_REJECT_UNAUTHORIZED") !==
+                    "false",
+                  ...(ca ? { ca } : {}),
+                }
               : false,
-        }),
+        });
+      },
     },
     {
       provide: DATABASE,

@@ -117,11 +117,17 @@ export class OrganizationsService {
   }
 
   private isUniqueViolation(error: unknown): boolean {
-    return (
-      typeof error === "object" &&
-      error !== null &&
-      "code" in error &&
-      error.code === "23505"
-    );
+    if (typeof error !== "object" || error === null) return false;
+    if ("code" in error && error.code === "23505") return true;
+    if (
+      "cause" in error &&
+      typeof error.cause === "object" &&
+      error.cause !== null &&
+      "code" in error.cause &&
+      error.cause.code === "23505"
+    ) {
+      return true;
+    }
+    return false;
   }
 }

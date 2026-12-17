@@ -8,6 +8,7 @@ import { ConfigService } from "@nestjs/config";
 import { Reflector } from "@nestjs/core";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { FastifyRequest } from "fastify";
+import { z } from "zod";
 
 import type { AuthenticatedUser } from "./auth.types.js";
 import { IS_PUBLIC_KEY } from "./public.decorator.js";
@@ -43,16 +44,35 @@ export class AuthGuard implements CanActivate {
     const authMode = this.config.get<string>("AUTH_MODE", "supabase");
 
     if (authMode === "development") {
-      request.user = {
-        id:
-          this.readHeader(request, "x-dev-user-id") ??
-          this.config.get<string>(
-            "DEV_USER_ID",
-            "00000000-0000-4000-8000-000000000001",
-          ),
-        email:
-          this.readHeader(request, "x-dev-user-email") ?? "owner@ftblind.local",
-      };
+      const rawId = this.readHeader(request, "x-dev-user-id");
+      const rawEmail = this.readHeader(request, "x-dev-user-email");
+
+      let id = this.config.get<string>(
+        "DEV_USER_ID",
+        "00000000-0000-4000-8000-000000000001",
+      );
+      if (rawId !== undefined) {
+        const parsedId = z.uuid().safeParse(rawId);
+        if (!parsedId.success) {
+          throw new UnauthorizedException(
+            "유효하지 않은 개발 사용자 ID입니다.",
+          );
+        }
+        id = parsedId.data;
+      }
+
+      let email = "owner@ftblind.local";
+      if (rawEmail !== undefined) {
+        const parsedEmail = z.email().safeParse(rawEmail);
+        if (!parsedEmail.success) {
+          throw new UnauthorizedException(
+            "유효하지 않은 개발 사용자 이메일입니다.",
+          );
+        }
+        email = parsedEmail.data;
+      }
+
+      request.user = { id, email };
       return true;
     }
 

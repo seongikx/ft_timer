@@ -30,6 +30,35 @@ export interface GameTransition {
   payload: Record<string, unknown>;
 }
 
+const SKIP_PRE_RECONCILE = new Set<GameCommandInput["type"]>([
+  "FINISH",
+  "NEXT_LEVEL",
+  "PREVIOUS_LEVEL",
+  "ADJUST_TIME",
+]);
+
+export function planGameCommandTransitions(
+  current: GameEngineState,
+  levels: BlindLevel[],
+  startingStack: number,
+  command: GameCommandInput,
+  now = new Date(),
+): GameTransition[] {
+  const expired = SKIP_PRE_RECONCILE.has(command.type)
+    ? null
+    : reconcileExpiredGame(current, levels, now);
+  if (!expired) {
+    return [applyGameCommand(current, levels, startingStack, command, now)];
+  }
+  if (command.type === "PAUSE" && expired.state.status === "PAUSED") {
+    return [expired];
+  }
+  return [
+    expired,
+    applyGameCommand(expired.state, levels, startingStack, command, now),
+  ];
+}
+
 export function applyGameCommand(
   current: GameEngineState,
   levels: BlindLevel[],
@@ -70,6 +99,14 @@ export function applyGameCommand(
     }
     case "RESUME": {
       requireStatus(state, ["PAUSED"]);
+      if (
+        state.currentLevelIndex >= levels.length - 1 &&
+        (state.pausedRemainingMs ?? 0) <= 0
+      ) {
+        throw new BadRequestException(
+          "마지막 레벨의 남은 시간이 0입니다. 시간을 추가하거나 게임을 종료해 주세요.",
+        );
+      }
       const remainingMs =
         state.pausedRemainingMs ?? currentLevel.durationSeconds * 1_000;
       state.status = "RUNNING";
@@ -98,6 +135,7 @@ export function applyGameCommand(
       requireNotFinished(state);
       state.rebuys += 1;
       state.playersRemaining += 1;
+      state.totalPlayers = Math.max(state.totalPlayers, state.playersRemaining);
       state.totalChips += positiveAmount(
         command.amount,
         state.rebuyChipValue || state.entryChipValue || startingStack,
@@ -120,7 +158,7 @@ export function applyGameCommand(
       break;
     case "PLAYER_REINSTATED":
       requireStatus(state, ["RUNNING", "PAUSED"]);
-      if (state.playersRemaining >= state.entries + state.rebuys) {
+      if (state.playersRemaining >= state.totalPlayers) {
         throw new BadRequestException("복귀시킬 플레이어가 없습니다.");
       }
       state.playersRemaining += 1;
@@ -136,7 +174,12 @@ export function applyGameCommand(
     }
     case "ADJUST_TIME": {
       requireStatus(state, ["RUNNING", "PAUSED"]);
-      const amountMs = (command.amount ?? 0) * 1_000;
+      if (!command.amount || Math.abs(command.amount) > 86_400) {
+        throw new BadRequestException(
+          "시간 조정은 최대 24시간(±86,400초)까지 가능합니다.",
+        );
+      }
+      const amountMs = command.amount * 1_000;
       if (state.status === "RUNNING") {
         const adjusted =
           (state.phaseEndsAt?.getTime() ?? now.getTime()) + amountMs;
@@ -178,10 +221,26 @@ function setMetric(
   if (metric === undefined || value === undefined) {
     throw new BadRequestException("변경할 운영 수치와 값이 필요합니다.");
   }
+  if (
+    (metric === "rebuyChipValue" || metric === "entryChipValue") &&
+    value < 1
+  ) {
+    throw new BadRequestException("칩 밸류는 1 이상이어야 합니다.");
+  }
+  if (metric === "totalPlayers" && value < 1) {
+    throw new BadRequestException("총 인원은 1명 이상이어야 합니다.");
+  }
   if (metric === "totalPlayers" && value < state.playersRemaining) {
     throw new BadRequestException(
       "총 인원은 현재 남은 인원보다 작을 수 없습니다.",
     );
+  }
+  if (
+    metric === "playersRemaining" &&
+    value < 1 &&
+    (state.status === "RUNNING" || state.status === "PAUSED")
+  ) {
+    throw new BadRequestException("우승자 한 명은 남아 있어야 합니다.");
   }
   if (metric === "playersRemaining" && value > state.totalPlayers) {
     throw new BadRequestException("남은 인원은 총 인원보다 클 수 없습니다.");
@@ -227,7 +286,10 @@ export function reconcileExpiredGame(
 
   while (cursorMs <= now.getTime()) {
     if (state.currentLevelIndex >= levels.length - 1) {
-      finish(state);
+      state.status = "PAUSED";
+      state.phaseStartedAt = null;
+      state.phaseEndsAt = null;
+      state.pausedRemainingMs = 0;
       break;
     }
     state.currentLevelIndex += 1;
@@ -249,7 +311,7 @@ export function reconcileExpiredGame(
   return {
     state,
     eventType:
-      state.status === "FINISHED" ? "AUTO_FINISHED" : "AUTO_LEVEL_ADVANCED",
+      state.status === "PAUSED" ? "LAST_LEVEL_EXPIRED" : "AUTO_LEVEL_ADVANCED",
     payload: { advancedLevels },
   };
 }
@@ -266,8 +328,9 @@ function moveLevel(
     throw new BadRequestException("첫 번째 레벨입니다.");
   }
   if (target >= levels.length) {
-    finish(state);
-    return;
+    throw new BadRequestException(
+      "마지막 레벨입니다. 게임을 종료하려면 종료 버튼을 사용해 주세요.",
+    );
   }
 
   state.currentLevelIndex = target;

@@ -16,8 +16,12 @@ const environmentSchema = z
       .enum(["development", "test", "production"])
       .default("development"),
     API_PORT: z.coerce.number().int().min(1).max(65_535).default(4000),
+    API_HOST: z.string().optional(),
+    TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(0),
     DATABASE_URL: z.string().min(1),
     DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(50).default(10),
+    DATABASE_SSL_REJECT_UNAUTHORIZED: z.enum(["true", "false"]).optional(),
+    DATABASE_CA_CERT: z.string().optional(),
     CORS_ORIGIN: z.string().default("http://localhost:3000"),
     AUTH_MODE: z.enum(["development", "supabase"]).default("supabase"),
     DEV_USER_ID: z.uuid().default("00000000-0000-4000-8000-000000000001"),
@@ -26,6 +30,15 @@ const environmentSchema = z
     SUPABASE_SERVICE_ROLE_KEY: z.string().optional(),
   })
   .superRefine((environment, context) => {
+    if (
+      environment.NODE_ENV === "production" &&
+      environment.AUTH_MODE === "development"
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "AUTH_MODE=development cannot be used in production.",
+      });
+    }
     if (
       environment.AUTH_MODE === "supabase" &&
       (!environment.SUPABASE_URL || !environment.SUPABASE_ANON_KEY)

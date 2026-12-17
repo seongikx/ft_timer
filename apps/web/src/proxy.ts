@@ -6,12 +6,24 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
+  const isProtected = request.nextUrl.pathname.startsWith("/dashboard");
+  const isLogin = request.nextUrl.pathname === "/login";
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  if (!url || !anonKey) return NextResponse.next();
+  const hasValidEnv =
+    Boolean(url && anonKey) &&
+    !url?.includes("your-project") &&
+    !anonKey?.startsWith("your-");
+
+  if (!hasValidEnv) {
+    if (isProtected) {
+      return NextResponse.redirect(new URL("/login", request.url));
+    }
+    return NextResponse.next();
+  }
 
   let response = NextResponse.next({ request });
-  const supabase = createServerClient(url, anonKey, {
+  const supabase = createServerClient(url!, anonKey!, {
     cookies: {
       getAll: () => request.cookies.getAll(),
       setAll: (cookiesToSet) => {
@@ -29,8 +41,6 @@ export async function proxy(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  const isProtected = request.nextUrl.pathname.startsWith("/dashboard");
-  const isLogin = request.nextUrl.pathname === "/login";
   if (isProtected && !user) {
     return NextResponse.redirect(new URL("/login", request.url));
   }
@@ -41,7 +51,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
-  ],
+  matcher: ["/dashboard/:path*", "/login"],
 };

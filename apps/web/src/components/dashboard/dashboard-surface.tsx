@@ -99,6 +99,10 @@ export function DashboardSurface() {
           </h1>
         </div>
         <Select
+          items={organizations.data.map((organization) => ({
+            value: organization.id,
+            label: organization.name,
+          }))}
           onValueChange={(value) => setSelectedId(value as string)}
           value={selected.id}
         >
@@ -114,7 +118,7 @@ export function DashboardSurface() {
           </SelectContent>
         </Select>
       </div>
-      <OrganizationDashboard organization={selected} />
+      <OrganizationDashboard key={selected.id} organization={selected} />
     </main>
   );
 }
@@ -308,6 +312,24 @@ function OrganizationDashboard({
             ) : null}
             {games.isPending ? (
               <Skeleton className="h-24 w-full" />
+            ) : (games.isError && !games.data) ||
+              (structures.isError && !structures.data) ? (
+              <div className="flex flex-col items-center gap-3 rounded-2xl border border-destructive/20 bg-destructive/[0.03] py-8 text-center">
+                <p className="text-sm font-bold text-destructive">
+                  데이터를 불러오지 못했습니다.
+                </p>
+                <Button
+                  onClick={() => {
+                    void games.refetch();
+                    void structures.refetch();
+                  }}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  다시 시도
+                </Button>
+              </div>
             ) : games.data?.length ? (
               games.data.map((game) => <GameRow game={game} key={game.id} />)
             ) : (
@@ -380,6 +402,10 @@ function CreateGameForm({
       <div className="space-y-2">
         <Label>블라인드 구조</Label>
         <Select
+          items={structures.map((structure) => ({
+            value: structure.id,
+            label: structure.name,
+          }))}
           onValueChange={(value) => setStructureId(value as string)}
           value={structureId}
         >

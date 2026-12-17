@@ -1,5 +1,18 @@
 import { z } from "zod";
 
+const MAX_PG_INT = 2_147_483_647;
+const MAX_SAFE_CHIPS = 1_000_000_000_000;
+const MAX_TIME_ADJUST_SECONDS = 86_400;
+
+function isValidTimeZone(value: string): boolean {
+  try {
+    Intl.DateTimeFormat(undefined, { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export const organizationRoleSchema = z.enum(["OWNER", "MANAGER", "DEALER"]);
 export type OrganizationRole = z.infer<typeof organizationRoleSchema>;
 
@@ -62,7 +75,13 @@ export const createOrganizationSchema = z.object({
       /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
       "영문 소문자, 숫자, 하이픈만 사용할 수 있습니다.",
     ),
-  timezone: z.string().default("Asia/Seoul"),
+  timezone: z
+    .string()
+    .trim()
+    .min(1)
+    .max(60)
+    .refine(isValidTimeZone, "유효한 시간대를 입력해 주세요.")
+    .default("Asia/Seoul"),
 });
 export type CreateOrganizationInput = z.infer<typeof createOrganizationSchema>;
 
@@ -70,9 +89,27 @@ export const blindLevelInputSchema = z
   .object({
     type: blindLevelTypeSchema,
     durationSeconds: z.number().int().min(60).max(86_400),
-    smallBlind: z.number().int().nonnegative().nullable().default(null),
-    bigBlind: z.number().int().nonnegative().nullable().default(null),
-    ante: z.number().int().nonnegative().nullable().default(null),
+    smallBlind: z
+      .number()
+      .int()
+      .nonnegative()
+      .max(MAX_PG_INT)
+      .nullable()
+      .default(null),
+    bigBlind: z
+      .number()
+      .int()
+      .nonnegative()
+      .max(MAX_PG_INT)
+      .nullable()
+      .default(null),
+    ante: z
+      .number()
+      .int()
+      .nonnegative()
+      .max(MAX_PG_INT)
+      .nullable()
+      .default(null),
     label: z.string().trim().max(60).nullable().default(null),
   })
   .superRefine((level, context) => {
@@ -85,6 +122,7 @@ export const blindLevelInputSchema = z
       context.addIssue({
         code: "custom",
         message: "블라인드 레벨은 유효한 스몰·빅 블라인드가 필요합니다.",
+        path: [!level.smallBlind ? "smallBlind" : "bigBlind"],
       });
     }
   });
@@ -119,16 +157,41 @@ export type CreateGameInput = z.infer<typeof createGameSchema>;
 export const gameCommandSchema = z
   .object({
     type: gameCommandTypeSchema,
-    expectedRevision: z.number().int().nonnegative(),
+    expectedRevision: z.number().int().nonnegative().max(MAX_PG_INT),
     amount: z
       .number()
       .int()
+      .min(-MAX_SAFE_CHIPS)
+      .max(MAX_SAFE_CHIPS)
       .refine((amount) => amount !== 0, "0이 아닌 값을 입력해 주세요.")
       .optional(),
     metric: gameMetricSchema.optional(),
-    value: z.number().int().nonnegative().optional(),
+    value: z.number().int().nonnegative().max(MAX_SAFE_CHIPS).optional(),
   })
   .superRefine((command, context) => {
+    if (
+      command.type === "ADJUST_TIME" &&
+      command.amount !== undefined &&
+      Math.abs(command.amount) > MAX_TIME_ADJUST_SECONDS
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "시간 조정은 최대 24시간(±86,400초)까지 가능합니다.",
+        path: ["amount"],
+      });
+    }
+    if (
+      command.type === "SET_METRIC" &&
+      command.metric !== "totalChips" &&
+      command.value !== undefined &&
+      command.value > MAX_PG_INT
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "허용 범위를 초과한 값입니다.",
+        path: ["value"],
+      });
+    }
     if (
       (command.type === "ADJUST_CHIPS" || command.type === "ADJUST_TIME") &&
       command.amount === undefined
@@ -203,6 +266,21 @@ export interface GameSnapshot {
   serverNow: string;
   structure: BlindStructure;
 }
+
+export type DisplayBlindLevel = Omit<BlindLevel, "id">;
+
+export interface DisplayBlindStructure {
+  name: string;
+  startingStack: number;
+  levels: DisplayBlindLevel[];
+}
+
+export type DisplayGameSnapshot = Omit<
+  GameSnapshot,
+  "organizationId" | "structure"
+> & {
+  structure: DisplayBlindStructure;
+};
 
 export interface GameRealtimeEvent {
   gameId: string;

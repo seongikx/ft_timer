@@ -1,5 +1,5 @@
 import {
-  BadRequestException,
+  ConflictException,
   Inject,
   Injectable,
   NotFoundException,
@@ -10,7 +10,7 @@ import type {
   CreateBlindStructureInput,
   UpdateBlindStructureInput,
 } from "@ft-timer/contracts";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 
 import { DATABASE } from "../../common/database/database.constants.js";
 import type { Database } from "../../common/database/database.module.js";
@@ -43,9 +43,34 @@ export class BlindStructuresService {
       .where(eq(blindStructures.organizationId, organizationId))
       .orderBy(asc(blindStructures.createdAt));
 
-    return Promise.all(
-      structures.map((structure) => this.getById(structure.id, userId)),
-    );
+    if (structures.length === 0) return [];
+
+    const allLevels = await this.db
+      .select()
+      .from(blindLevels)
+      .where(
+        inArray(
+          blindLevels.blindStructureId,
+          structures.map((structure) => structure.id),
+        ),
+      )
+      .orderBy(asc(blindLevels.position));
+
+    const levelsByStructure = new Map<string, BlindLevel[]>();
+    for (const level of allLevels) {
+      const bucket = levelsByStructure.get(level.blindStructureId);
+      const mapped = this.mapLevel(level);
+      if (bucket) bucket.push(mapped);
+      else levelsByStructure.set(level.blindStructureId, [mapped]);
+    }
+
+    return structures.map((structure) => ({
+      id: structure.id,
+      organizationId: structure.organizationId,
+      name: structure.name,
+      startingStack: structure.startingStack,
+      levels: levelsByStructure.get(structure.id) ?? [],
+    }));
   }
 
   async getById(id: string, userId: string): Promise<BlindStructure> {
@@ -119,7 +144,7 @@ export class BlindStructuresService {
       return structure.id;
     });
 
-    return this.getById(structureId, userId);
+    return this.getForGame(structureId);
   }
 
   async update(
@@ -127,13 +152,35 @@ export class BlindStructuresService {
     id: string,
     input: UpdateBlindStructureInput,
   ): Promise<BlindStructure> {
-    const current = await this.getById(id, userId);
+    const current = await this.getForGame(id);
     await this.organizations.requireMembership(current.organizationId, userId, [
       "OWNER",
       "MANAGER",
     ]);
 
     const changedGames = await this.db.transaction(async (transaction) => {
+      await transaction
+        .select({ id: blindStructures.id })
+        .from(blindStructures)
+        .where(eq(blindStructures.id, id))
+        .for("update");
+
+      const [activeGame] = await transaction
+        .select({ id: games.id, name: games.name })
+        .from(games)
+        .where(
+          and(
+            eq(games.blindStructureId, id),
+            inArray(games.status, ["RUNNING", "PAUSED"]),
+          ),
+        )
+        .limit(1);
+      if (activeGame) {
+        throw new ConflictException(
+          `진행 중이거나 일시정지된 게임(${activeGame.name})에서 사용 중인 블라인드 구조는 수정할 수 없습니다.`,
+        );
+      }
+
       await transaction
         .update(blindStructures)
         .set({
@@ -158,56 +205,56 @@ export class BlindStructuresService {
         })),
       );
 
-      const linkedGames = await transaction
+      const draftGames = await transaction
         .select({
           id: games.id,
-          revision: games.revision,
           currentLevelIndex: games.currentLevelIndex,
         })
         .from(games)
-        .where(eq(games.blindStructureId, id));
+        .where(and(eq(games.blindStructureId, id), eq(games.status, "DRAFT")));
 
       const changed: { gameId: string; revision: number }[] = [];
-      for (const game of linkedGames) {
-        const revision = game.revision + 1;
-        await transaction
+      for (const game of draftGames) {
+        const [updated] = await transaction
           .update(games)
           .set({
             currentLevelIndex: Math.min(
               game.currentLevelIndex,
               input.levels.length - 1,
             ),
-            revision,
+            revision: sql`${games.revision} + 1`,
             updatedAt: new Date(),
           })
-          .where(eq(games.id, game.id));
+          .where(eq(games.id, game.id))
+          .returning({ revision: games.revision });
+        if (!updated) continue;
+
         await transaction.insert(gameEvents).values({
           gameId: game.id,
-          sequence: revision,
+          sequence: updated.revision,
           type: "BLIND_STRUCTURE_CHANGED",
           actorUserId: userId,
           payload: { structureId: id },
         });
-        changed.push({ gameId: game.id, revision });
+        changed.push({ gameId: game.id, revision: updated.revision });
       }
       return changed;
     });
 
-    await Promise.all(
-      changedGames.map(({ gameId, revision }) =>
-        this.realtime.broadcast({
-          gameId,
-          revision,
-          type: "BLIND_STRUCTURE_CHANGED",
-          serverNow: new Date().toISOString(),
-        }),
-      ),
-    );
-    return this.getById(id, userId);
+    const serverNow = new Date().toISOString();
+    for (const { gameId, revision } of changedGames) {
+      this.realtime.notifyGameChanged({
+        gameId,
+        revision,
+        type: "BLIND_STRUCTURE_CHANGED",
+        serverNow,
+      });
+    }
+    return this.getForGame(id);
   }
 
   async remove(userId: string, id: string): Promise<{ deleted: true }> {
-    const structure = await this.getById(id, userId);
+    const structure = await this.getForGame(id);
     await this.organizations.requireMembership(
       structure.organizationId,
       userId,
@@ -219,7 +266,7 @@ export class BlindStructuresService {
       .where(eq(games.blindStructureId, id))
       .limit(1);
     if (linkedGame) {
-      throw new BadRequestException(
+      throw new ConflictException(
         "사용 중인 블라인드 구조는 삭제할 수 없습니다.",
       );
     }
