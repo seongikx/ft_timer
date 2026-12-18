@@ -24,12 +24,14 @@ export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const isDevelopment = process.env.NEXT_PUBLIC_AUTH_MODE === "development";
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
+    setNotice(null);
     setPending(true);
     const supabase = createSupabaseBrowserClient();
     if (!supabase) {
@@ -54,7 +56,7 @@ export default function LoginPage() {
       return;
     }
     if (mode === "signup" && !result.data.session) {
-      setError(
+      setNotice(
         "인증 메일을 보냈습니다. 메일의 링크를 눌러 가입을 완료해 주세요.",
       );
       return;
@@ -133,6 +135,11 @@ export default function LoginPage() {
                     {error}
                   </p>
                 )}
+                {notice && (
+                  <p className="rounded-lg border border-primary/25 bg-primary/10 p-3 text-sm text-primary">
+                    {notice}
+                  </p>
+                )}
                 <Button
                   className="h-11 w-full rounded-xl font-bold"
                   disabled={pending}
@@ -141,6 +148,11 @@ export default function LoginPage() {
                   {pending && <LoaderCircle className="animate-spin" />}
                   {mode === "login" ? "로그인" : "회원가입"}
                 </Button>
+                {mode === "signup" && (
+                  <p className="text-center text-xs text-white/45">
+                    회원가입 시 계정 및 펍 운영을 위해 이메일이 수집·이용됩니다.
+                  </p>
+                )}
               </form>
             )}
             {!isDevelopment && (
@@ -151,6 +163,7 @@ export default function LoginPage() {
                     current === "login" ? "signup" : "login",
                   );
                   setError(null);
+                  setNotice(null);
                 }}
                 type="button"
               >

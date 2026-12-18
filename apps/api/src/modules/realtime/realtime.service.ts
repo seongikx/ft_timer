@@ -1,10 +1,11 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import type { GameRealtimeEvent, GameSnapshot } from "@ft-timer/contracts";
+import type { GameRealtimeEvent } from "@ft-timer/contracts";
 
 @Injectable()
 export class RealtimeService {
+  private readonly logger = new Logger(RealtimeService.name);
   private readonly supabase: SupabaseClient | null;
 
   constructor(config: ConfigService) {
@@ -21,24 +22,24 @@ export class RealtimeService {
         : null;
   }
 
-  async broadcastGame(snapshot: GameSnapshot, type: string): Promise<void> {
-    await this.broadcast({
-      gameId: snapshot.id,
-      revision: snapshot.revision,
-      type,
-      serverNow: snapshot.serverNow,
-      snapshot,
-    });
+  notifyGameChanged(event: Omit<GameRealtimeEvent, "snapshot">): void {
+    if (!this.supabase) return;
+    void this.broadcast(event);
   }
 
-  async broadcast(event: GameRealtimeEvent): Promise<void> {
+  private async broadcast(
+    event: Omit<GameRealtimeEvent, "snapshot">,
+  ): Promise<void> {
     if (!this.supabase) return;
     const channel = this.supabase.channel(`game:${event.gameId}`);
-    await channel.send({
-      type: "broadcast",
-      event: "game_state_changed",
-      payload: event,
-    });
-    await this.supabase.removeChannel(channel);
+    try {
+      await channel.httpSend("game_state_changed", event);
+    } catch (error) {
+      this.logger.warn(
+        `Broadcast failed for game ${event.gameId}: ${error instanceof Error ? error.message : "unknown"}`,
+      );
+    } finally {
+      await this.supabase.removeChannel(channel);
+    }
   }
 }

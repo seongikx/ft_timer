@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Clock3,
   Copy,
+  Flag,
   ImageIcon,
   LoaderCircle,
   Maximize2,
@@ -32,7 +33,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
-import { synchronizeGameSnapshot } from "@/lib/game-clock";
+import {
+  synchronizeGameSnapshot,
+  type SynchronizedGameSnapshot,
+} from "@/lib/game-clock";
 import { formatChips, formatClock } from "@/lib/game-format";
 import { publishLocalGameEvent } from "@/lib/game-realtime";
 import { cn } from "@/lib/utils";
@@ -40,27 +44,52 @@ import { cn } from "@/lib/utils";
 export function GameController({ gameId }: { gameId: string }) {
   const queryClient = useQueryClient();
   const [now, setNow] = useState(() => Date.now());
+  const [resetNonce, setResetNonce] = useState(0);
+  const [retryTick, setRetryTick] = useState(0);
   const [backgroundUrl, setBackgroundUrl] = useState(() =>
     typeof window === "undefined"
       ? ""
       : (window.localStorage.getItem(`ft-blind:display-background:${gameId}`) ??
         ""),
   );
-  const reconciledRevision = useRef<number | null>(null);
+  const inFlightRef = useRef(false);
+  const lastRevisionRef = useRef<number | null>(null);
+  const backoffAttemptRef = useRef(0);
+
+  const applySnapshot = useCallback(
+    (next: SynchronizedGameSnapshot) => {
+      void queryClient.cancelQueries({ queryKey: ["game", gameId] });
+      queryClient.setQueryData<SynchronizedGameSnapshot>(
+        ["game", gameId],
+        (old) => (old && old.revision > next.revision ? old : next),
+      );
+    },
+    [gameId, queryClient],
+  );
+
   const game = useQuery({
     queryKey: ["game", gameId],
-    queryFn: () =>
-      apiFetch<GameSnapshot>(`/games/${gameId}`).then(synchronizeGameSnapshot),
+    queryFn: async () => {
+      const startedAt = Date.now();
+      const snapshot = await apiFetch<GameSnapshot>(`/games/${gameId}`);
+      return synchronizeGameSnapshot(snapshot, startedAt);
+    },
     refetchInterval: 15_000,
   });
   const command = useMutation({
-    mutationFn: (input: GameCommandInput) =>
-      apiFetch<GameSnapshot>(`/games/${gameId}/commands`, {
-        method: "POST",
-        body: JSON.stringify(input),
-      }).then(synchronizeGameSnapshot),
+    mutationFn: async (input: GameCommandInput) => {
+      const startedAt = Date.now();
+      const snapshot = await apiFetch<GameSnapshot>(
+        `/games/${gameId}/commands`,
+        {
+          method: "POST",
+          body: JSON.stringify(input),
+        },
+      );
+      return synchronizeGameSnapshot(snapshot, startedAt);
+    },
     onSuccess: (snapshot, input) => {
-      queryClient.setQueryData(["game", gameId], snapshot);
+      applySnapshot(snapshot);
       publishLocalGameEvent({
         gameId,
         revision: snapshot.revision,
@@ -73,45 +102,97 @@ export function GameController({ gameId }: { gameId: string }) {
       });
     },
     onError: (error: Error) => {
+      setResetNonce((nonce) => nonce + 1);
       toast.error(error.message);
       void queryClient.invalidateQueries({ queryKey: ["game", gameId] });
     },
   });
   const reconcile = useMutation({
-    mutationFn: (expectedRevision: number) =>
-      apiFetch<GameSnapshot>(`/games/${gameId}/reconcile`, {
-        method: "POST",
-        body: JSON.stringify({ expectedRevision }),
-      }).then(synchronizeGameSnapshot),
-    onSuccess: (snapshot) =>
-      queryClient.setQueryData(["game", gameId], snapshot),
-    onError: () =>
-      void queryClient.invalidateQueries({ queryKey: ["game", gameId] }),
+    mutationFn: async (expectedRevision: number) => {
+      const startedAt = Date.now();
+      const snapshot = await apiFetch<GameSnapshot>(
+        `/games/${gameId}/reconcile`,
+        {
+          method: "POST",
+          body: JSON.stringify({ expectedRevision }),
+        },
+      );
+      return synchronizeGameSnapshot(snapshot, startedAt);
+    },
+    onSuccess: (snapshot) => {
+      const previousRevision = lastRevisionRef.current;
+      applySnapshot(snapshot);
+      if (previousRevision !== null && snapshot.revision <= previousRevision) {
+        backoffAttemptRef.current = Math.min(backoffAttemptRef.current + 1, 5);
+      } else {
+        backoffAttemptRef.current = 0;
+      }
+      if (previousRevision === null || snapshot.revision !== previousRevision) {
+        publishLocalGameEvent({
+          gameId,
+          revision: snapshot.revision,
+          type: "RECONCILED",
+          serverNow: snapshot.serverNow,
+          snapshot,
+        });
+      }
+    },
+    onError: () => {
+      backoffAttemptRef.current = Math.min(backoffAttemptRef.current + 1, 5);
+      void queryClient.invalidateQueries({ queryKey: ["game", gameId] });
+    },
+    onSettled: () => {
+      inFlightRef.current = false;
+      setRetryTick((tick) => tick + 1);
+    },
   });
-
-  useEffect(() => {
-    const interval = window.setInterval(() => setNow(Date.now()), 250);
-    return () => window.clearInterval(interval);
-  }, []);
+  const { mutate: reconcileMutate } = reconcile;
 
   const snapshot = game.data;
-  const remainingMs = snapshot?.phaseEndsAt
-    ? Date.parse(snapshot.phaseEndsAt) - (now + snapshot.clockOffsetMs)
-    : (snapshot?.pausedRemainingMs ??
-      (snapshot?.structure.levels[snapshot.currentLevelIndex]
-        ?.durationSeconds ?? 0) * 1_000);
+  const isEnded =
+    snapshot?.status === "FINISHED" || snapshot?.status === "CANCELED";
 
   useEffect(() => {
-    if (
-      snapshot?.status === "RUNNING" &&
-      remainingMs <= 0 &&
-      reconciledRevision.current !== snapshot.revision &&
-      !reconcile.isPending
-    ) {
-      reconciledRevision.current = snapshot.revision;
-      reconcile.mutate(snapshot.revision);
+    if (snapshot?.status !== "RUNNING") return;
+    const interval = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(interval);
+  }, [snapshot?.status]);
+
+  const effectiveNow = snapshot
+    ? Math.max(now, Date.parse(snapshot.serverNow) - snapshot.clockOffsetMs)
+    : now;
+  const remainingMs = isEnded
+    ? 0
+    : snapshot?.phaseEndsAt
+      ? Date.parse(snapshot.phaseEndsAt) -
+        (effectiveNow + snapshot.clockOffsetMs)
+      : (snapshot?.pausedRemainingMs ??
+        (snapshot?.structure.levels[snapshot.currentLevelIndex]
+          ?.durationSeconds ?? 0) * 1_000);
+
+  useEffect(() => {
+    if (snapshot?.status !== "RUNNING" || !snapshot.phaseEndsAt) return;
+    if (inFlightRef.current) return;
+
+    if (lastRevisionRef.current !== snapshot.revision) {
+      lastRevisionRef.current = snapshot.revision;
+      backoffAttemptRef.current = 0;
     }
-  }, [reconcile, remainingMs, snapshot]);
+
+    const remaining =
+      Date.parse(snapshot.phaseEndsAt) - (Date.now() + snapshot.clockOffsetMs);
+    const backoffMs =
+      backoffAttemptRef.current > 0
+        ? Math.min(30_000, 1_000 * 2 ** (backoffAttemptRef.current - 1))
+        : 0;
+    const delay = Math.max(0, remaining) + backoffMs;
+    const timeout = window.setTimeout(() => {
+      if (inFlightRef.current) return;
+      inFlightRef.current = true;
+      reconcileMutate(snapshot.revision);
+    }, delay);
+    return () => window.clearTimeout(timeout);
+  }, [reconcileMutate, retryTick, snapshot]);
 
   if (game.isPending) {
     return (
@@ -121,7 +202,7 @@ export function GameController({ gameId }: { gameId: string }) {
       </main>
     );
   }
-  if (!snapshot || game.isError) {
+  if (!snapshot) {
     return (
       <main className="mx-auto max-w-[96rem] px-5 py-10 lg:px-8">
         <p className="font-bold text-destructive">게임을 불러올 수 없습니다.</p>
@@ -131,6 +212,10 @@ export function GameController({ gameId }: { gameId: string }) {
 
   const level = snapshot.structure.levels[snapshot.currentLevelIndex];
   const nextLevel = snapshot.structure.levels[snapshot.currentLevelIndex + 1];
+  const isLastLevel =
+    snapshot.currentLevelIndex >= snapshot.structure.levels.length - 1;
+  const isRunningOrPaused =
+    snapshot.status === "RUNNING" || snapshot.status === "PAUSED";
   const busy = command.isPending || reconcile.isPending;
   const send = (type: GameCommandInput["type"], amount?: number) =>
     command.mutate({
@@ -154,6 +239,11 @@ export function GameController({ gameId }: { gameId: string }) {
 
   return (
     <main className="mx-auto max-w-[96rem] px-5 py-7 lg:px-8">
+      {game.isError && (
+        <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900">
+          일시적으로 서버와 연결이 끊어졌습니다. 재연결을 시도하는 중입니다.
+        </div>
+      )}
       <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div className="flex items-center gap-3">
           <Link
@@ -178,10 +268,18 @@ export function GameController({ gameId }: { gameId: string }) {
         <div className="flex flex-wrap gap-2">
           <Button
             onClick={() => {
-              void navigator.clipboard.writeText(
-                `${window.location.origin}${displayPath}`,
+              const fullUrl = `${window.location.origin}${displayPath}`;
+              if (!navigator.clipboard?.writeText) {
+                toast.error("이 환경에서는 자동 복사를 지원하지 않습니다.");
+                return;
+              }
+              void navigator.clipboard.writeText(fullUrl).then(
+                () => toast.success("Display URL을 복사했습니다."),
+                () =>
+                  toast.error(
+                    "클립보드 복사에 실패했습니다. 링크를 직접 복사해 주세요.",
+                  ),
               );
-              toast.success("Display URL을 복사했습니다.");
             }}
             type="button"
             variant="outline"
@@ -212,16 +310,20 @@ export function GameController({ gameId }: { gameId: string }) {
                 aria-invalid={Boolean(backgroundUrl && !validBackgroundUrl)}
                 id="display-background-url"
                 onBlur={() => {
-                  if (backgroundUrl && !validBackgroundUrl) {
+                  if (!backgroundUrl.trim()) {
+                    window.localStorage.removeItem(
+                      `ft-blind:display-background:${gameId}`,
+                    );
+                    return;
+                  }
+                  if (!validBackgroundUrl) {
                     toast.error("http 또는 https 이미지 URL을 입력해 주세요.");
                     return;
                   }
-                  if (validBackgroundUrl) {
-                    window.localStorage.setItem(
-                      `ft-blind:display-background:${gameId}`,
-                      validBackgroundUrl,
-                    );
-                  }
+                  window.localStorage.setItem(
+                    `ft-blind:display-background:${gameId}`,
+                    validBackgroundUrl,
+                  );
                 }}
                 onChange={(event) => setBackgroundUrl(event.target.value)}
                 placeholder="https://example.com/tournament-background.jpg"
@@ -302,7 +404,8 @@ export function GameController({ gameId }: { gameId: string }) {
             <CardContent className="space-y-3">
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 <Button
-                  disabled={busy || snapshot.status === "DRAFT"}
+                  aria-label="1분 감소"
+                  disabled={busy || snapshot.status === "DRAFT" || isEnded}
                   onClick={() => send("ADJUST_TIME", -60)}
                   type="button"
                   variant="outline"
@@ -310,7 +413,8 @@ export function GameController({ gameId }: { gameId: string }) {
                   <Minus /> 1분
                 </Button>
                 <Button
-                  disabled={busy || snapshot.status === "DRAFT"}
+                  aria-label="1분 증가"
+                  disabled={busy || snapshot.status === "DRAFT" || isEnded}
                   onClick={() => send("ADJUST_TIME", 60)}
                   type="button"
                   variant="outline"
@@ -318,7 +422,12 @@ export function GameController({ gameId }: { gameId: string }) {
                   <Plus /> 1분
                 </Button>
                 <Button
-                  disabled={busy || snapshot.currentLevelIndex === 0}
+                  disabled={
+                    busy ||
+                    snapshot.status === "DRAFT" ||
+                    isEnded ||
+                    snapshot.currentLevelIndex === 0
+                  }
                   onClick={() => send("PREVIOUS_LEVEL")}
                   type="button"
                   variant="outline"
@@ -326,7 +435,12 @@ export function GameController({ gameId }: { gameId: string }) {
                   <ChevronLeft /> 이전 레벨
                 </Button>
                 <Button
-                  disabled={busy || snapshot.status === "DRAFT"}
+                  disabled={
+                    busy ||
+                    snapshot.status === "DRAFT" ||
+                    isEnded ||
+                    isLastLevel
+                  }
                   onClick={() => send("NEXT_LEVEL")}
                   type="button"
                   variant="outline"
@@ -355,13 +469,36 @@ export function GameController({ gameId }: { gameId: string }) {
               ) : snapshot.status === "PAUSED" ? (
                 <Button
                   className="h-12 w-full font-black"
-                  disabled={busy}
+                  disabled={busy || (isLastLevel && remainingMs <= 0)}
                   onClick={() => send("RESUME")}
                   type="button"
                 >
                   <Play /> 계속 진행
                 </Button>
-              ) : null}
+              ) : (
+                <p className="rounded-xl bg-secondary/60 py-3 text-center text-sm font-bold text-muted-foreground">
+                  종료된 게임입니다.
+                </p>
+              )}
+              {isRunningOrPaused && (
+                <Button
+                  className="w-full text-destructive hover:text-destructive"
+                  disabled={busy}
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        "게임을 종료할까요? 종료된 게임은 다시 시작할 수 없습니다.",
+                      )
+                    ) {
+                      send("FINISH");
+                    }
+                  }}
+                  type="button"
+                  variant="outline"
+                >
+                  <Flag /> 게임 종료
+                </Button>
+              )}
               {busy && (
                 <p className="flex items-center justify-center gap-2 text-xs text-muted-foreground">
                   <LoaderCircle className="size-3 animate-spin" /> 상태 저장 중
@@ -378,66 +515,93 @@ export function GameController({ gameId }: { gameId: string }) {
           <CardContent>
             <div className="grid gap-3 sm:grid-cols-2">
               <MetricControl
-                disabled={busy}
+                disabled={busy || isEnded}
                 label="예약칩 밸류"
                 onCommit={(value) => setMetric("reservationChipValue", value)}
+                resetNonce={resetNonce}
                 step={1_000}
                 value={snapshot.reservationChipValue}
               />
               <MetricControl
-                disabled={busy}
+                disabled={busy || isEnded}
                 label="예약칩 횟수"
                 onCommit={(value) => setMetric("reservationChipCount", value)}
+                resetNonce={resetNonce}
                 value={snapshot.reservationChipCount}
               />
               <MetricControl
-                disabled={busy}
+                disabled={busy || isEnded}
                 label="리바이 밸류"
+                min={1}
                 onCommit={(value) => setMetric("rebuyChipValue", value)}
+                resetNonce={resetNonce}
                 step={1_000}
                 value={snapshot.rebuyChipValue}
               />
               <MetricControl
-                disabled={busy}
+                disabled={busy || isEnded}
                 label="리바이 횟수"
                 onCommit={(value) => setMetric("rebuys", value)}
+                onIncrement={() => send("ADD_REBUY")}
+                resetNonce={resetNonce}
                 value={snapshot.rebuys}
               />
               <MetricControl
-                disabled={busy}
+                disabled={busy || isEnded}
                 label="참가칩 밸류"
+                min={1}
                 onCommit={(value) => setMetric("entryChipValue", value)}
+                resetNonce={resetNonce}
                 step={1_000}
                 value={snapshot.entryChipValue}
               />
               <MetricControl
-                disabled={busy}
+                disabled={busy || isEnded}
                 label="총 인원"
+                min={1}
                 onCommit={(value) => setMetric("totalPlayers", value)}
+                resetNonce={resetNonce}
                 value={snapshot.totalPlayers}
               />
               <MetricControl
-                disabled={busy}
+                disabled={busy || isEnded}
                 label="현재 남은 인원"
+                min={isRunningOrPaused ? 1 : 0}
                 onCommit={(value) => setMetric("playersRemaining", value)}
+                onDecrement={
+                  isRunningOrPaused
+                    ? () => send("PLAYER_ELIMINATED")
+                    : undefined
+                }
+                onIncrement={
+                  isRunningOrPaused
+                    ? () => send("PLAYER_REINSTATED")
+                    : undefined
+                }
+                resetNonce={resetNonce}
                 value={snapshot.playersRemaining}
               />
               <MetricControl
-                disabled={busy}
+                disabled={busy || isEnded}
                 label="엔트리"
                 onCommit={(value) => setMetric("entries", value)}
+                onIncrement={() => send("ADD_ENTRY")}
+                resetNonce={resetNonce}
                 value={snapshot.entries}
               />
               <MetricControl
-                disabled={busy}
+                disabled={busy || isEnded}
                 label="애드온"
                 onCommit={(value) => setMetric("addons", value)}
+                onIncrement={() => send("ADD_ADDON")}
+                resetNonce={resetNonce}
                 value={snapshot.addons}
               />
               <MetricControl
-                disabled={busy}
+                disabled={busy || isEnded}
                 label="전체 칩"
                 onCommit={(value) => setMetric("totalChips", value)}
+                resetNonce={resetNonce}
                 step={1_000}
                 value={snapshot.totalChips}
               />
@@ -472,24 +636,34 @@ function normalizeBackgroundUrl(value: string): string | null {
 function MetricControl({
   label,
   value,
+  min = 0,
   step = 1,
   disabled,
+  resetNonce = 0,
   onCommit,
+  onIncrement,
+  onDecrement,
 }: {
   label: string;
   value: number;
+  min?: number;
   step?: number;
   disabled: boolean;
+  resetNonce?: number;
   onCommit: (value: number) => void;
+  onIncrement?: () => void;
+  onDecrement?: () => void;
 }) {
   const [draft, setDraft] = useState(String(value));
   const [previousValue, setPreviousValue] = useState(value);
-  if (value !== previousValue) {
+  const [previousResetNonce, setPreviousResetNonce] = useState(resetNonce);
+  if (value !== previousValue || resetNonce !== previousResetNonce) {
     setPreviousValue(value);
+    setPreviousResetNonce(resetNonce);
     setDraft(String(value));
   }
   const commit = (next: number) => {
-    const normalized = Math.max(0, Math.round(next));
+    const normalized = Math.max(min, Math.round(next));
     setDraft(String(normalized));
     if (normalized !== value) onCommit(normalized);
   };
@@ -505,8 +679,8 @@ function MetricControl({
       <div className="grid grid-cols-[2rem_1fr_2rem] gap-1">
         <Button
           aria-label={`${label} 감소`}
-          disabled={disabled || value === 0}
-          onClick={() => commit(value - step)}
+          disabled={disabled || value <= min}
+          onClick={() => (onDecrement ? onDecrement() : commit(value - step))}
           size="icon"
           type="button"
           variant="outline"
@@ -517,8 +691,19 @@ function MetricControl({
           aria-label={label}
           className="text-center font-mono font-bold"
           disabled={disabled}
-          min={0}
-          onBlur={() => commit(Number(draft) || 0)}
+          min={min}
+          onBlur={() => {
+            if (!draft.trim()) {
+              setDraft(String(value));
+              return;
+            }
+            const parsed = Number(draft);
+            if (!Number.isFinite(parsed)) {
+              setDraft(String(value));
+              return;
+            }
+            commit(parsed);
+          }}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter") event.currentTarget.blur();
@@ -530,7 +715,7 @@ function MetricControl({
         <Button
           aria-label={`${label} 증가`}
           disabled={disabled}
-          onClick={() => commit(value + step)}
+          onClick={() => (onIncrement ? onIncrement() : commit(value + step))}
           size="icon"
           type="button"
           variant="outline"

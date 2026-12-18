@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   closestCenter,
   DndContext,
@@ -85,60 +85,46 @@ export function BlindStructureManager({
 }) {
   const queryClient = useQueryClient();
   const [editingId, setEditingId] = useState<string | "new" | null>(null);
+  const editingIdRef = useRef<string | "new" | null>(null);
   const [draft, setDraft] = useState<StructureDraft | null>(null);
   const save = useMutation({
     mutationFn: async () => {
       if (!draft) throw new Error("저장할 구조가 없습니다.");
+      const targetId = editingId;
       const payload = toInput(draft);
-      if (editingId === "new") {
+      if (targetId === "new") {
         const input: CreateBlindStructureInput = {
           organizationId,
           ...payload,
         };
-        return apiFetch<BlindStructure>("/blind-structures", {
+        const created = await apiFetch<BlindStructure>("/blind-structures", {
           method: "POST",
           body: JSON.stringify(input),
         });
+        return { targetId, structure: created };
       }
-      if (!editingId) throw new Error("수정할 구조가 없습니다.");
-      return apiFetch<BlindStructure>(`/blind-structures/${editingId}`, {
-        method: "PUT",
-        body: JSON.stringify(payload),
-      });
+      if (!targetId) throw new Error("수정할 구조가 없습니다.");
+      const updated = await apiFetch<BlindStructure>(
+        `/blind-structures/${targetId}`,
+        {
+          method: "PUT",
+          body: JSON.stringify(payload),
+        },
+      );
+      return { targetId, structure: updated };
     },
-    onSuccess: () => {
+    onSuccess: ({ targetId }) => {
       void queryClient.invalidateQueries({
         queryKey: ["blind-structures", organizationId],
       });
-      setEditingId(null);
-      setDraft(null);
+      if (editingIdRef.current === targetId) {
+        editingIdRef.current = null;
+        setEditingId(null);
+        setDraft(null);
+      }
       toast.success("블라인드 구조를 저장했습니다.");
     },
     onError: (error: Error) => toast.error(error.message),
-  });
-  const reorder = useMutation({
-    mutationFn: ({
-      id,
-      nextDraft,
-    }: {
-      id: string;
-      nextDraft: StructureDraft;
-      previousDraft: StructureDraft;
-    }) =>
-      apiFetch<BlindStructure>(`/blind-structures/${id}`, {
-        method: "PUT",
-        body: JSON.stringify(toInput(nextDraft)),
-      }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({
-        queryKey: ["blind-structures", organizationId],
-      });
-      toast.success("변경한 순서를 저장했습니다.");
-    },
-    onError: (error: Error, { previousDraft }) => {
-      setDraft(previousDraft);
-      toast.error(error.message);
-    },
   });
   const remove = useMutation({
     mutationFn: (id: string) =>
@@ -155,6 +141,7 @@ export function BlindStructureManager({
   });
 
   const beginNew = (recommended: boolean) => {
+    editingIdRef.current = "new";
     setEditingId("new");
     setDraft({
       name: recommended ? "15분 스탠다드" : "새 블라인드 구조",
@@ -165,6 +152,7 @@ export function BlindStructureManager({
     });
   };
   const beginEdit = (structure: BlindStructure) => {
+    editingIdRef.current = structure.id;
     setEditingId(structure.id);
     setDraft({
       name: structure.name,
@@ -211,22 +199,13 @@ export function BlindStructureManager({
         ) : draft ? (
           <StructureEditor
             draft={draft}
-            isSaving={save.isPending || reorder.isPending}
+            isSaving={save.isPending}
             onCancel={() => {
+              editingIdRef.current = null;
               setEditingId(null);
               setDraft(null);
             }}
             onChange={setDraft}
-            onReorder={(nextDraft) => {
-              setDraft(nextDraft);
-              if (editingId && editingId !== "new") {
-                reorder.mutate({
-                  id: editingId,
-                  nextDraft,
-                  previousDraft: draft,
-                });
-              }
-            }}
             onSave={() => save.mutate()}
           />
         ) : structures.length ? (
@@ -240,7 +219,7 @@ export function BlindStructureManager({
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="truncate font-bold">{structure.name}</p>
                     <Badge variant="secondary">
-                      {structure.levels.length} rows
+                      {structure.levels.length}단계
                     </Badge>
                   </div>
                   <p className="mt-1 text-sm text-muted-foreground">
@@ -294,14 +273,12 @@ function StructureEditor({
   isSaving,
   onCancel,
   onChange,
-  onReorder,
   onSave,
 }: {
   draft: StructureDraft;
   isSaving: boolean;
   onCancel: () => void;
   onChange: (draft: StructureDraft) => void;
-  onReorder: (draft: StructureDraft) => void;
   onSave: () => void;
 }) {
   const sensors = useSensors(
@@ -324,7 +301,7 @@ function StructureEditor({
     const from = draft.levels.findIndex((level) => level.rowId === active.id);
     const to = draft.levels.findIndex((level) => level.rowId === over.id);
     if (from < 0 || to < 0) return;
-    onReorder({ ...draft, levels: arrayMove(draft.levels, from, to) });
+    onChange({ ...draft, levels: arrayMove(draft.levels, from, to) });
   };
 
   return (
@@ -455,7 +432,12 @@ function StructureEditor({
           </Button>
         </div>
         <div className="flex justify-end gap-2">
-          <Button onClick={onCancel} type="button" variant="ghost">
+          <Button
+            disabled={isSaving}
+            onClick={onCancel}
+            type="button"
+            variant="ghost"
+          >
             <X /> 취소
           </Button>
           <Button disabled={isSaving} type="submit">
@@ -527,11 +509,13 @@ function SortableLevelRow({
         <>
           <NumberField
             label="SB"
+            min={1}
             onChange={(smallBlind) => onChange({ ...level, smallBlind })}
             value={level.smallBlind ?? 0}
           />
           <NumberField
             label="BB"
+            min={1}
             onChange={(bigBlind) => onChange({ ...level, bigBlind })}
             value={level.bigBlind ?? 0}
           />

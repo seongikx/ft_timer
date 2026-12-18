@@ -2,7 +2,11 @@
 
 import { useEffect, useState } from "react";
 import { Maximize2, Radio } from "lucide-react";
-import type { BlindLevel, GameSnapshot } from "@ft-timer/contracts";
+import type {
+  DisplayBlindLevel,
+  DisplayGameSnapshot,
+  GameSnapshot,
+} from "@ft-timer/contracts";
 
 import { Button } from "@/components/ui/button";
 import { formatChips, formatClock } from "@/lib/game-format";
@@ -11,16 +15,19 @@ import { cn } from "@/lib/utils";
 export function GameDisplayView({
   game,
   backgroundImageUrl,
+  isReconnecting = false,
 }: {
-  game: GameSnapshot;
+  game: DisplayGameSnapshot | GameSnapshot;
   backgroundImageUrl?: string | null;
+  isReconnecting?: boolean;
 }) {
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
+    if (game.status !== "RUNNING") return;
     const interval = window.setInterval(() => setNow(Date.now()), 250);
     return () => window.clearInterval(interval);
-  }, []);
+  }, [game.status]);
 
   const currentLevel = game.structure.levels[game.currentLevelIndex];
   const nextLevel = game.structure.levels[game.currentLevelIndex + 1];
@@ -75,9 +82,19 @@ export function GameDisplayView({
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
-              <span className="flex items-center gap-2 rounded-full border border-primary/25 bg-primary/10 px-3 py-1.5 text-xs font-bold text-primary">
-                <Radio className="size-3.5" /> LIVE
-              </span>
+              {isReconnecting ? (
+                <span className="flex items-center gap-2 rounded-full border border-amber-400/35 bg-amber-400/10 px-3 py-1.5 text-xs font-bold text-amber-300">
+                  재연결 중
+                </span>
+              ) : game.status === "RUNNING" ? (
+                <span className="flex items-center gap-2 rounded-full border border-primary/25 bg-primary/10 px-3 py-1.5 text-xs font-bold text-primary">
+                  <Radio className="size-3.5" /> LIVE
+                </span>
+              ) : (
+                <span className="rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-bold text-white/60">
+                  {statusText(game.status)}
+                </span>
+              )}
               <Button
                 aria-label="전체화면"
                 className="text-white hover:bg-white/10 hover:text-white"
@@ -171,7 +188,11 @@ export function GameDisplayView({
                     : formatClock(nextBreakMs)}
               </p>
               <p className="mt-1 truncate text-xs text-white/40">
-                {nextBreak?.label ?? "예정된 휴식 없음"}
+                {currentLevel?.type === "BREAK"
+                  ? (currentLevel.label ?? "휴식 진행 중")
+                  : nextBreak
+                    ? (nextBreak.label ?? "휴식")
+                    : "예정된 휴식 없음"}
               </p>
             </div>
           }
@@ -297,23 +318,29 @@ function statusText(status: GameSnapshot["status"]): string {
 }
 
 function getRemainingMs(
-  game: GameSnapshot,
-  currentLevel: BlindLevel | undefined,
+  game: DisplayGameSnapshot | GameSnapshot,
+  currentLevel: DisplayBlindLevel | undefined,
   now: number,
 ): number {
+  if (game.status === "FINISHED" || game.status === "CANCELED") return 0;
   if (game.status === "PAUSED") return game.pausedRemainingMs ?? 0;
-  if (game.phaseEndsAt)
-    return (
-      Date.parse(game.phaseEndsAt) -
-      (now + ("clockOffsetMs" in game ? Number(game.clockOffsetMs) : 0))
+  if (game.phaseEndsAt) {
+    const clockOffsetMs =
+      "clockOffsetMs" in game ? Number(game.clockOffsetMs) : 0;
+    const effectiveNow = Math.max(
+      now,
+      Date.parse(game.serverNow) - clockOffsetMs,
     );
+    return Date.parse(game.phaseEndsAt) - (effectiveNow + clockOffsetMs);
+  }
   return (currentLevel?.durationSeconds ?? 0) * 1_000;
 }
 
 function getNextBreakMs(
-  game: GameSnapshot,
+  game: DisplayGameSnapshot | GameSnapshot,
   remainingMs: number,
 ): number | null {
+  if (game.status === "FINISHED" || game.status === "CANCELED") return null;
   if (game.structure.levels[game.currentLevelIndex]?.type === "BREAK") return 0;
   let total = Math.max(0, remainingMs);
   for (
@@ -329,7 +356,7 @@ function getNextBreakMs(
   return null;
 }
 
-function blindLevelNumber(levels: BlindLevel[], index: number): number {
+function blindLevelNumber(levels: DisplayBlindLevel[], index: number): number {
   return levels.slice(0, index + 1).filter((level) => level.type === "BLIND")
     .length;
 }

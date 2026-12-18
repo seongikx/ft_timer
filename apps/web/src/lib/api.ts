@@ -32,15 +32,7 @@ export async function apiFetch<T>(
     headers,
   });
   if (!response.ok) {
-    const error = (await response.json().catch(() => null)) as {
-      message?: string;
-      code?: string;
-    } | null;
-    throw new ApiError(
-      error?.message ?? "요청을 처리하지 못했습니다.",
-      response.status,
-      error?.code,
-    );
+    throw await toApiError(response, "요청을 처리하지 못했습니다.");
   }
   return response.json() as Promise<T>;
 }
@@ -56,13 +48,24 @@ export async function displayApiFetch<T>(
     headers,
   });
   if (!response.ok) {
-    const error = (await response.json().catch(() => null)) as {
-      message?: string;
-    } | null;
-    throw new ApiError(
-      error?.message ?? "디스플레이 연결이 만료되었습니다.",
-      response.status,
-    );
+    throw await toApiError(response, "디스플레이 연결이 만료되었습니다.");
   }
   return response.json() as Promise<T>;
+}
+
+async function toApiError(
+  response: Response,
+  fallbackMessage: string,
+): Promise<ApiError> {
+  const error = (await response.json().catch(() => null)) as {
+    message?: string;
+    code?: string;
+    issues?: { message?: string }[];
+  } | null;
+  const detail = error?.issues?.[0]?.message;
+  const message =
+    detail && error?.code === "VALIDATION_ERROR"
+      ? detail
+      : (error?.message ?? fallbackMessage);
+  return new ApiError(message, response.status, error?.code);
 }

@@ -1,4 +1,12 @@
-import { Body, Controller, Get, Param, Post, Query } from "@nestjs/common";
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+} from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import {
   createGameSchema,
@@ -36,7 +44,10 @@ export class GamesController {
 
   @Get(":id")
   @ApiOperation({ summary: "게임의 현재 snapshot" })
-  get(@CurrentUser() user: AuthenticatedUser, @Param("id") id: string) {
+  get(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("id", ParseUUIDPipe) id: string,
+  ) {
     return this.games.getById(id, user.id);
   }
 
@@ -53,7 +64,7 @@ export class GamesController {
   @ApiOperation({ summary: "게임 상태 변경 명령" })
   command(
     @CurrentUser() user: AuthenticatedUser,
-    @Param("id") id: string,
+    @Param("id", ParseUUIDPipe) id: string,
     @Body(new ZodValidationPipe(gameCommandSchema)) command: GameCommandInput,
   ) {
     return this.games.command(id, user.id, command);
@@ -63,7 +74,7 @@ export class GamesController {
   @ApiOperation({ summary: "만료된 블라인드 레벨 진행" })
   reconcile(
     @CurrentUser() user: AuthenticatedUser,
-    @Param("id") id: string,
+    @Param("id", ParseUUIDPipe) id: string,
     @Body(new ZodValidationPipe(reconcileSchema))
     input: z.infer<typeof reconcileSchema>,
   ) {

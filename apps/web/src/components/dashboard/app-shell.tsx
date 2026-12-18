@@ -2,19 +2,26 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Layers3, LayoutDashboard, LogOut, Settings } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useSetAtom } from "jotai";
+import { Layers3, LayoutDashboard, LogOut } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { selectedOrganizationIdAtom } from "@/lib/state";
 import { createSupabaseBrowserClient } from "@/lib/supabase/browser";
 import { cn } from "@/lib/utils";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
+  const queryClient = useQueryClient();
+  const setSelectedOrganizationId = useSetAtom(selectedOrganizationIdAtom);
 
   async function signOut() {
     await createSupabaseBrowserClient()?.auth.signOut();
     router.replace("/login");
+    queryClient.clear();
+    setSelectedOrganizationId(null);
     router.refresh();
   }
 
@@ -56,9 +63,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <span className="hidden sm:inline">블라인드 구조</span>
                 <span className="sm:hidden">구조</span>
               </Link>
-              <span className="hidden h-9 items-center gap-2 rounded-lg px-3 text-sm text-muted-foreground md:flex">
-                <Settings className="size-4" /> 펍 설정
-              </span>
             </nav>
           </div>
           <Button onClick={signOut} size="sm" variant="ghost">

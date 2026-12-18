@@ -8,7 +8,7 @@ import { ArrowLeft, CircleAlert } from "lucide-react";
 import type { BlindStructure, OrganizationSummary } from "@ft-timer/contracts";
 
 import { BlindStructureManager } from "@/components/blind-structures/blind-structure-manager";
-import { buttonVariants } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import {
   Select,
@@ -98,6 +98,10 @@ export function StructuresSurface() {
           </p>
         </div>
         <Select
+          items={organizations.data.map((organization) => ({
+            value: organization.id,
+            label: organization.name,
+          }))}
           onValueChange={(value) => setSelectedId(value as string)}
           value={selected.id}
         >
@@ -114,11 +118,33 @@ export function StructuresSurface() {
         </Select>
       </div>
 
-      <BlindStructureManager
-        isLoading={structures.isPending}
-        organizationId={selected.id}
-        structures={structures.data ?? []}
-      />
+      {structures.isError && !structures.data ? (
+        <Card className="border-destructive/20 bg-destructive/[0.03]">
+          <CardContent className="flex items-center justify-between gap-4 py-6">
+            <div className="flex items-center gap-3">
+              <CircleAlert className="size-5 text-destructive" />
+              <p className="font-bold">
+                블라인드 구조 목록을 불러오지 못했습니다.
+              </p>
+            </div>
+            <Button
+              onClick={() => void structures.refetch()}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              다시 시도
+            </Button>
+          </CardContent>
+        </Card>
+      ) : (
+        <BlindStructureManager
+          key={selected.id}
+          isLoading={structures.isPending}
+          organizationId={selected.id}
+          structures={structures.data ?? []}
+        />
+      )}
     </main>
   );
 }

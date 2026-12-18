@@ -1,4 +1,11 @@
-import { Body, Controller, Get, Param, Post } from "@nestjs/common";
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Post,
+} from "@nestjs/common";
 import { ApiOperation, ApiTags } from "@nestjs/swagger";
 import { z } from "zod";
 
@@ -18,7 +25,7 @@ export class DisplaysController {
   @Public()
   @Get("display-games/:gameId")
   @ApiOperation({ summary: "공개 display URL용 게임 snapshot" })
-  getDisplayGame(@Param("gameId") gameId: string) {
+  getDisplayGame(@Param("gameId", ParseUUIDPipe) gameId: string) {
     return this.games.getDisplaySnapshot(gameId);
   }
 
@@ -26,7 +33,7 @@ export class DisplaysController {
   @Post("display-games/:gameId/reconcile")
   @ApiOperation({ summary: "display에서 만료된 레벨 진행" })
   reconcileDisplayGame(
-    @Param("gameId") gameId: string,
+    @Param("gameId", ParseUUIDPipe) gameId: string,
     @Body(new ZodValidationPipe(reconcileSchema))
     input: z.infer<typeof reconcileSchema>,
   ) {

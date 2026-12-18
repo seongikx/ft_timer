@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   Param,
+  ParseUUIDPipe,
   Post,
   Put,
   Query,
@@ -42,7 +43,10 @@ export class BlindStructuresController {
 
   @Get(":id")
   @ApiOperation({ summary: "블라인드 구조 상세" })
-  get(@CurrentUser() user: AuthenticatedUser, @Param("id") id: string) {
+  get(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("id", ParseUUIDPipe) id: string,
+  ) {
     return this.structures.getById(id, user.id);
   }
 
@@ -60,7 +64,7 @@ export class BlindStructuresController {
   @ApiOperation({ summary: "블라인드 구조 수정" })
   update(
     @CurrentUser() user: AuthenticatedUser,
-    @Param("id") id: string,
+    @Param("id", ParseUUIDPipe) id: string,
     @Body(new ZodValidationPipe(updateBlindStructureSchema))
     input: UpdateBlindStructureInput,
   ) {
@@ -69,7 +73,10 @@ export class BlindStructuresController {
 
   @Delete(":id")
   @ApiOperation({ summary: "블라인드 구조 삭제" })
-  remove(@CurrentUser() user: AuthenticatedUser, @Param("id") id: string) {
+  remove(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("id", ParseUUIDPipe) id: string,
+  ) {
     return this.structures.remove(user.id, id);
   }
 }
